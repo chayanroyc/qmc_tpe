@@ -1,5 +1,9 @@
 # qmc_tpe
 
+[![Tests](https://github.com/chayanroyc/qmc_tpe/actions/workflows/tests.yml/badge.svg)](https://github.com/chayanroyc/qmc_tpe/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Cite](https://img.shields.io/badge/cite-CITATION.cff-blue.svg)](CITATION.cff)
+
 TPE with a swappable space-filling startup design. scipy is the only dependency
 beyond optuna and numpy.
 
@@ -207,6 +211,15 @@ n needed for full coverage of 27 cells (3 dominant params, 3 bins):
   a worker attaching with a different config raises ValueError
 - Multi-objective works unchanged (TPESampler handles it natively)
 - `poisson_disk` runs `fill_space()` then subsamples; cost grows quickly with n and d
+
+## Citation
+
+If you use `qmc_tpe` in research or published work, please cite the software
+using the metadata in [`CITATION.cff`](CITATION.cff). GitHub also provides a
+**Cite this repository** menu with ready-to-copy citation formats.
+
+Author: Chayan Roychoudhury
+([ORCID 0000-0001-5008-5522](https://orcid.org/0000-0001-5008-5522)).
 
 ## Tests
 
