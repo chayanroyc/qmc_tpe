@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qmc-tpe"
+version = "0.1.0"
+description = "TPE with swappable space-filling startup designs"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy",
+    "scipy",
+    "optuna",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests_qmc_tpe.py", "tests_heuristics.py"]
+
+[tool.setuptools]
+packages = ["qmc_tpe"]
+
+[tool.setuptools.package-dir]
+qmc_tpe = "."

@@ -1,0 +1,135 @@
+"""TPE with a configurable space-filling startup design."""
+
+from __future__ import annotations
+
+import json
+
+import optuna
+from optuna.distributions import BaseDistribution
+from optuna.trial import TrialState
+
+from .init_designs import InitDesign, available_designs, get_design
+from .param_mapping import map_row
+
+_CONFIG_KEY = "qmc_tpe:init_config"
+
+
+class InitDesignTPESampler(optuna.samplers.TPESampler):
+    """TPE preceded by a space-filling startup design.
+
+    Parameters
+    ----------
+    search_space
+        Fixed dict of ``name -> Distribution`` used during the startup phase.
+        Float, Int and Categorical distributions are supported.
+    n_init
+        Number of startup trials drawn from the design.
+    design
+        Registry name (see ``available_designs()``) or an object exposing
+        ``generate(n, d, seed) -> ndarray (n, d)`` in [0, 1).
+    design_seed
+        Seed for the design. Independent of the TPE seed.
+    **tpe_kwargs
+        Passed to ``TPESampler``. ``n_startup_trials`` is forced to 0 because
+        the startup phase is handled here.
+
+    Notes
+    -----
+    * Works for single- and multi-objective studies, and under parallel workers
+      on an RDB, since design rows are indexed by ``trial.number``, which the
+      storage guarantees is unique.
+    * A FAILed startup trial consumes its design row permanently.
+    * The startup search space must be static.
+    """
+
+    def __init__(
+        self,
+        search_space: dict[str, BaseDistribution],
+        n_init: int = 100,
+        design: str | InitDesign = "lhs",
+        design_seed: int | None = 42,
+        **tpe_kwargs,
+    ):
+        if tpe_kwargs.pop("n_startup_trials", 0) != 0:
+            raise ValueError("n_startup_trials is controlled by n_init; do not set it.")
+        super().__init__(n_startup_trials=0, **tpe_kwargs)
+
+        if n_init < 1:
+            raise ValueError("n_init must be >= 1.")
+
+        self._space = dict(search_space)
+        self._names = list(search_space)
+        self._n_init = n_init
+        self._design = get_design(design)
+        self._design_seed = design_seed
+        self._points = self._design.generate(n_init, len(self._names), design_seed)
+
+        if self._points.shape != (n_init, len(self._names)):
+            raise ValueError(
+                f"Design returned shape {self._points.shape}, "
+                f"expected ({n_init}, {len(self._names)})."
+            )
+
+    # -- config bookkeeping -------------------------------------------------
+
+    def _config(self) -> str:
+        return json.dumps(
+            {
+                "design": getattr(self._design, "name", type(self._design).__name__),
+                "n_init": self._n_init,
+                "design_seed": self._design_seed,
+                "params": self._names,
+            },
+            sort_keys=True,
+        )
+
+    def _check_config(self, study: optuna.Study) -> None:
+        """Persist the startup config, and fail loudly if a worker disagrees."""
+        try:
+            attrs = study._storage.get_study_system_attrs(study._study_id)
+            stored = attrs.get(_CONFIG_KEY)
+            if stored is None:
+                study._storage.set_study_system_attr(
+                    study._study_id, _CONFIG_KEY, self._config()
+                )
+            elif stored != self._config():
+                raise ValueError(
+                    "Startup design config differs from the one already stored in this "
+                    f"study.\n  stored: {stored}\n  this worker: {self._config()}"
+                )
+        except AttributeError:
+            pass
+
+    # -- startup phase ------------------------------------------------------
+
+    def _startup_finished(self, study: optuna.Study) -> bool:
+        trials = study.get_trials(
+            deepcopy=False, states=(TrialState.COMPLETE, TrialState.PRUNED)
+        )
+        return len(trials) >= self._n_init
+
+    def infer_relative_search_space(self, study, trial):
+        if not self._startup_finished(study) and trial.number < self._n_init:
+            return self._space
+        return super().infer_relative_search_space(study, trial)
+
+    def sample_relative(self, study, trial, search_space):
+        if not self._startup_finished(study):
+            self._check_config(study)
+            if trial.number < self._n_init:
+                return map_row(self._points[trial.number], self._names, self._space)
+            # Parallel overshoot: more workers than remaining design rows.
+            return {}
+        return super().sample_relative(study, trial, search_space)
+
+    def sample_independent(self, study, trial, param_name, param_distribution):
+        if not self._startup_finished(study):
+            return self._random_sampler.sample_independent(
+                study, trial, param_name, param_distribution
+            )
+        return super().sample_independent(
+            study, trial, param_name, param_distribution
+        )
+
+
+__all__ = ["InitDesignTPESampler", "available_designs"]
