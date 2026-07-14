@@ -152,9 +152,10 @@ The notes use these design terms:
 | `korobov` | 0.00121 | Uses a rank-1 lattice. A discrepancy search selects the generator. |
 | `sobol_unscrambled` | 0.00124 | Produces the same points without scrambling. |
 | `halton` | 0.00178 | Scrambles the Halton sequence to reduce correlations. |
-| `hammersley` | 0.00182 | Uses i/n for the first axis. Choose n before generating points. |
+| `hammersley` | 0.00182 | Uses `(i + 0.5) / n` for the first axis. Choose n before generating points. |
 | `lhs` | 0.00373 | Uses plain scrambled LHS. |
 | `lhs_centered` | 0.00393 | Places LHS points at stratum midpoints. |
+| `halton_unscrambled` | 0.00427 | Produces the same Halton points without scrambling. |
 | `lhs_lloyd` | 0.00506 | Uses Lloyd relaxation to improve spacing instead of discrepancy. |
 | `r2` | 0.00553 | Uses an extensible golden-ratio lattice with low generation cost. |
 | `poisson_disk` | 0.018 | Optimizes maximin spacing instead of discrepancy. |
