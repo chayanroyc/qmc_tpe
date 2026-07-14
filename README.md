@@ -132,22 +132,35 @@ means more even coverage. It does not guarantee a better optimization result.
 Mean centered discrepancy over 5 seeds, `n=64`, `d=4` (lower is better; random
 is about `0.018`):
 
+The notes use these design terms:
+
+- **Owen scrambling** randomizes the digits of a Sobol sequence while keeping
+  its space-filling structure.
+- **Latin hypercube sampling (LHS)** divides each axis into equal strata and
+  uses each stratum once.
+- **Random-cd** tries random coordinate permutations and keeps changes that
+  lower centered discrepancy.
+- A **rank-1 lattice** creates points from multiples of one generator vector,
+  with coordinates wrapped into `[0, 1)`.
+- A **maximin** design tries to increase the smallest distance between any two
+  points.
+
 | name | CD | notes |
 |---|---|---|
-| `sobol` | 0.00105 | Owen-scrambled. Best default. Balance properties need n = 2^m |
-| `lhs_cd` | 0.00106 | LHS with random-cd optimisation. Slow for large n |
-| `korobov` | 0.00121 | rank-1 lattice, generator picked by discrepancy search |
-| `sobol_unscrambled` | 0.00124 | deterministic |
-| `halton` | 0.00178 | scrambled |
-| `hammersley` | 0.00182 | first axis is i/n, so n must be fixed in advance |
-| `lhs` | 0.00373 | plain scrambled LHS |
-| `lhs_centered` | 0.00393 | points at stratum midpoints |
-| `lhs_lloyd` | 0.00506 | Lloyd relaxation, targets spacing not discrepancy |
-| `r2` | 0.00553 | golden-ratio lattice, cheap and extensible |
-| `poisson_disk` | 0.018 | optimises maximin spacing, not discrepancy |
-| `grid` | 0.018 | full factorial, only sensible when n = k^d and d <= 4 |
-| `random` | 0.018 | default TPE startup, baseline |
-| `custom` | - | user-supplied (n, d) array in [0, 1); use for warm starts |
+| `sobol` | 0.00105 | Uses Owen scrambling. It has the lowest listed centered discrepancy. Its balance properties require n = 2^m. |
+| `lhs_cd` | 0.00106 | Uses LHS with random-cd optimization. It can be slow for large n. |
+| `korobov` | 0.00121 | Uses a rank-1 lattice. A discrepancy search selects the generator. |
+| `sobol_unscrambled` | 0.00124 | Produces the same points without scrambling. |
+| `halton` | 0.00178 | Scrambles the Halton sequence to reduce correlations. |
+| `hammersley` | 0.00182 | Uses i/n for the first axis. Choose n before generating points. |
+| `lhs` | 0.00373 | Uses plain scrambled LHS. |
+| `lhs_centered` | 0.00393 | Places LHS points at stratum midpoints. |
+| `lhs_lloyd` | 0.00506 | Uses Lloyd relaxation to improve spacing instead of discrepancy. |
+| `r2` | 0.00553 | Uses an extensible golden-ratio lattice with low generation cost. |
+| `poisson_disk` | 0.018 | Optimizes maximin spacing instead of discrepancy. |
+| `grid` | 0.018 | Uses a full factorial grid. It is practical only when n = k^d and d <= 4. |
+| `random` | 0.018 | Matches the default TPE startup and provides a baseline. |
+| `custom` | - | Accepts a user-supplied (n, d) array in [0, 1) for warm starts. |
 
 Use `sobol` with an `n_init` power of two. Use `lhs_cd` when you need one point
 per stratum on each axis and good discrepancy.
@@ -172,8 +185,8 @@ a parameter value:
 
 ## Choosing the startup size
 
-`suggest_n_init()` combines three estimates to choose a startup size. It
-measures coverage on the actual design instead of treating it as random draws.
+`suggest_n_init()` measures coverage on the actual design instead of treating
+it as random draws. The example reuses the fixed `space` from the quick start.
 
 ```python
 from qmc_tpe import suggest_n_init
@@ -181,11 +194,13 @@ from qmc_tpe import suggest_n_init
 result = suggest_n_init(
     space,
     design="sobol",
-    dominant_params=["sf_dust", "sf_bc", "sf_oc"],
+    dominant_params=["learning_rate", "depth", "booster"],
     bins_per_axis=3,
     coverage=1.0,
     gamma=0.1,
     min_good_trials=10,
+    n_seeds=5,
+    base_seed=0,
 )
 ```
 
@@ -201,32 +216,34 @@ result = suggest_n_init(
 | `gamma` | `float` | 0.1 | TPE's quantile split. The top `gamma` fraction of trials are "good" and fit the density `l(x)`. Optuna's default is `0.1`. This value sets the density-estimate floor. |
 | `min_good_trials` | `int` | 10 | The minimum number of "good" trials for TPE's density estimate `l(x)`. With `gamma=0.1`, you need at least `min_good_trials / gamma` total trials before the estimate has enough data. |
 | `n_seeds` | `int` | 5 | The number of random seeds to average when measuring design coverage. Deterministic designs use `1`. |
+| `base_seed` | `int` | 0 | The first seed used to measure design coverage. The function uses consecutive seeds from this value. |
 | `n_max` | `int` | 4096 | The upper bound for the binary search. The function raises a warning if it cannot reach coverage within this bound. |
 
 ### Interpreting the output
 
 ```python
 {
-    "n_init": 2048,               # <-- use this value
-    "n_design": 1109,             # coverage requirement
-    "n_random_closed_form": 1475.6, # random baseline
-    "n_doe_10d": 50,              # classical sanity check
-    "n_kde_floor": 1000,          # TPE readiness floor
+    "n_init": 128,                # <-- use this value
+    "n_design": 70,               # coverage requirement
+    "n_random_closed_form": 62.9, # random baseline
+    "n_doe_10d": 30,              # classical sanity check
+    "n_kde_floor": 100,           # TPE readiness floor
     "design": "sobol",
-    "dominant_params": ["alpha_ea", "alpha_kj", "alpha_row", "alpha_off", "f_abs"],
-    "bins": {"alpha_ea": 3, "alpha_kj": 3, ...},
-    "k_cells": 243,
-    "cells_targeted": 243,
+    "dominant_params": ["learning_rate", "depth", "booster"],
+    "bins": {"learning_rate": 3, "depth": 3, "booster": 2},
+    "k_cells": 18,
+    "cells_targeted": 18,
     "coverage": 1.0,
 }
 ```
 
-The bottom section describes your request: five dominant parameters, three
-bins each, and `3^5 = 243` joint cells. With `coverage=1.0`, it targets all
-243 cells.
+The bottom section describes the request. `learning_rate` and `depth` each use
+three bins. `booster` uses its two categories. These levels produce
+`3 * 3 * 2 = 18` joint cells. With `coverage=1.0`, the function targets all
+18 cells.
 
-The middle section gives three independent estimates. Each answers a different
 question:
+The middle section reports four estimates. Each answers a different question:
 
 | field | what it answers |
 |---|---|
@@ -240,8 +257,9 @@ The top line is the recommendation:
     n_init = max(n_design, n_kde_floor)
 
 For Sobol, the function rounds this value up to the next power of two. This
-preserves its balance properties. The rounding can be costly. For example,
-1109 becomes 2048. If the jump is too large:
+preserves its balance properties. In this example, `n_design` is 70 and
+`n_kde_floor` is 100. Their maximum is 100, which rounds up to `n_init=128`.
+If a power-of-two jump is too large:
 
 - Lower `coverage`, such as from `1.0` to `0.9`, to reduce `n_design`.
 - Use `lhs_cd` instead of `sobol` to avoid power-of-two rounding.
@@ -249,17 +267,18 @@ preserves its balance properties. The rounding can be costly. For example,
 
 ### Coverage comparison
 
-Trials needed for full coverage of 27 cells (3 dominant parameters, 3 bins):
+Design points needed for full coverage of the quick-start space's 18 cells.
+These values use the same parameters, five seeds, and `base_seed=0`:
 
 | design | n |
 |---|---|
-| `hammersley` | 35 |
-| `lhs_cd` | 75 |
-| `sobol` | 76 |
-| `halton` | 81 |
-| `lhs` | 108 |
-| `poisson_disk` | 164 |
-| `random` | 166 (closed form: 105 expected, 166 to be at the median) |
+| `hammersley` | 34 |
+| `lhs_cd` | 44 |
+| `sobol` | 70 |
+| `halton` | 49 |
+| `lhs` | 75 |
+| `poisson_disk` | 63 |
+| `random` | 122 (closed-form expected value: 62.9) |
 
 ### Limits of the heuristic
 
