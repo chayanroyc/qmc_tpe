@@ -4,9 +4,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Cite](https://img.shields.io/badge/cite-CITATION.cff-blue.svg)](CITATION.cff)
 
-`qmc_tpe` adds a space-filling startup phase to Optuna's TPE sampler. It uses
-Sobol, Latin hypercube, Halton, or another design for the first trials, then
-hands the study to standard TPE.
+`qmc_tpe` adds a space-filling quasi-Monte Carlo (QMC) startup phase to
+Optuna's tree-structured Parzen estimator (TPE) sampler. It uses Sobol, Latin
+hypercube, Halton, or another design for the first trials, then hands the study
+to standard TPE.
 
 Use it when each trial is expensive and you want the startup trials to cover
 the search space more evenly than independent random draws.
@@ -35,6 +36,8 @@ python -m pip install "qmc-tpe @ git+https://github.com/chayanroyc/qmc_tpe.git@v
 ## Quick start
 
 ```python
+import math
+
 import optuna
 from optuna.distributions import (
     CategoricalDistribution,
@@ -52,7 +55,7 @@ space = {
 
 sampler = InitDesignTPESampler(
     space,
-    n_init=32,
+    n_init=128,
     design="sobol",
     design_seed=42,
     seed=42,
@@ -64,11 +67,13 @@ def objective(trial):
     learning_rate = trial.suggest_float("learning_rate", 1e-4, 1e-1, log=True)
     depth = trial.suggest_int("depth", 2, 10)
     booster = trial.suggest_categorical("booster", ["gbtree", "dart"])
-    # Train and evaluate your model here.
-    return score
+    # Demonstration objective: replace this with model training and evaluation.
+    return (math.log10(learning_rate) + 2) ** 2 + 0.01 * (depth - 6) ** 2 + (
+        0.005 if booster == "dart" else 0.0
+    )
 
 
-study.optimize(objective, n_trials=100)
+study.optimize(objective, n_trials=200)
 ```
 
 > [!IMPORTANT]
@@ -161,7 +166,7 @@ The notes use these design terms:
 | `poisson_disk` | 0.018 | Optimizes maximin spacing instead of discrepancy. |
 | `grid` | 0.018 | Uses a full factorial grid. It is practical only when n = k^d and d <= 4. |
 | `random` | 0.018 | Matches the default TPE startup and provides a baseline. |
-| `custom` | - | Accepts a user-supplied (n, d) array in [0, 1) for warm starts. |
+| `CustomDesign(points)` | - | A class, not an `available_designs()` registry name. It accepts a user-supplied `(n, d)` array in `[0, 1)` for warm starts. |
 
 Use `sobol` with an `n_init` power of two. Use `lhs_cd` when you need one point
 per stratum on each axis and good discrepancy.
@@ -180,9 +185,9 @@ a parameter value:
   `IntDistribution(1, 4)` divides `[0, 1)` into four equal bins that map to
   1, 2, 3, and 4.
 - **CategoricalDistribution:** The sampler divides `[0, 1)` into equal strata,
-  one for each category. A quasi-Monte Carlo (QMC) design therefore covers
-  categories evenly by construction. Random startup can over-sample or
-  under-sample a category.
+  one for each category. Unit-interval stratification can improve category
+  balance, but exact counts depend on the design, prefix length, and number of
+  categories. Random startup can over-sample or under-sample a category.
 
 ## Choosing the startup size
 
@@ -214,8 +219,8 @@ result = suggest_n_init(
 | `dominant_params` | `list[str]` or `None` | all params | The parameters that drive the objective. The function measures coverage over their combinations only. Listing all parameters can make the number of combinations grow quickly (`3^10 = 59049` cells). |
 | `bins_per_axis` | `int` | 3 | The number of bins for each continuous axis. `3` means low, middle, and high. Higher values need more trials. Categorical parameters and small integers use their natural number of levels. |
 | `coverage` | `float` | 0.8 | The fraction of joint cells to occupy. `1.0` targets every low/middle/high combination. `0.8` targets 80% of combinations. Lower values need fewer trials. |
-| `gamma` | `float` | 0.1 | TPE's quantile split. The top `gamma` fraction of trials are "good" and fit the density `l(x)`. Optuna's default is `0.1`. This value sets the density-estimate floor. |
-| `min_good_trials` | `int` | 10 | The minimum number of "good" trials for TPE's density estimate `l(x)`. With `gamma=0.1`, you need at least `min_good_trials / gamma` total trials before the estimate has enough data. |
+| `gamma` | `float` | 0.1 | Your `suggest_n_init()` modeling assumption for TPE's good/bad split. The top `gamma` fraction of trials are "good" and fit the good-sample density `l(x)`, a kernel density estimate (KDE). It sets this helper's density-estimate floor. |
+| `min_good_trials` | `int` | 10 | Your `suggest_n_init()` modeling assumption for how many "good" trials the `l(x)` KDE should use. With `gamma=0.1`, this helper sets a 100-trial sizing floor. It is not a hard usability requirement. |
 | `n_seeds` | `int` | 5 | The number of random seeds to average when measuring design coverage. Deterministic designs use `1`. |
 | `base_seed` | `int` | 0 | The first seed used to measure design coverage. The function uses consecutive seeds from this value. |
 | `n_max` | `int` | 4096 | The upper bound for the binary search. The function raises a warning if it cannot reach coverage within this bound. |
@@ -248,8 +253,8 @@ The middle section reports four estimates. Each answers a different question:
 | field | what it answers |
 |---|---|
 | `n_design` | How many points from this design meet the coverage target? The function generates the design and counts occupied cells. It does not use a formula. |
-| `n_random_closed_form` | How many random draws would it take? This is the coupon collector expected value. It is the classical answer without a space-filling design. It shows how much the design saves. |
-| `n_kde_floor` | How many total trials does TPE need before its density estimate is usable? It is `ceil(min_good_trials / gamma)`. With the defaults of 10 good points and `gamma=0.1`, it is 100. |
+| `n_random_closed_form` | What is the expected count for independent random draws? This coupon-collector value is a reference under the stated cell target, not a measured coverage result. |
+| `n_kde_floor` | What density-estimate floor follows from your sizing assumptions? It is `ceil(min_good_trials / gamma)`. With the selected values of 10 good trials and `gamma=0.1`, it is 100. |
 | `n_doe_10d` | What does the classical 10-points-per-dimension rule say? Loeppky, Sacks & Welch (2009) provide this sanity check. The function does not use it in the final answer. |
 
 The top line is the recommendation:
@@ -268,7 +273,7 @@ If a power-of-two jump is too large:
 ### Coverage comparison
 
 Design points needed for full coverage of the quick-start space's 18 cells.
-These values use the same parameters, five seeds, and `base_seed=0`:
+These measured values use the same parameters, five seeds, and `base_seed=0`:
 
 | design | n |
 |---|---|
@@ -278,26 +283,33 @@ These values use the same parameters, five seeds, and `base_seed=0`:
 | `halton` | 49 |
 | `lhs` | 75 |
 | `poisson_disk` | 63 |
-| `random` | 122 (closed-form expected value: 62.9) |
+| `random` | 122 (five-seed measured coverage; closed-form expected value: 62.9) |
+
+The random row measures multi-seed coverage. Its closed-form expected value
+uses a different random-draw criterion, so the two values are not directly
+comparable.
 
 ### Limits of the heuristic
 
 - `dominant_params` is your estimate. Coverage over all `d` parameters becomes
   impractical past `d ~ 5`, and the function warns above `10^5` joint cells.
-- The coupon collector formula sizes random draws. Using it for a QMC startup
-  overstates the cost by roughly 2x at full coverage. The simulation avoids
-  that overestimate.
-- The density-estimate floor often dominates. With `gamma = 0.1` and 10 good
-  points, a startup below 100 trials does not give TPE enough data for `l(x)`.
+- The coupon collector formula is an expected count for independent random
+  draws. It is not directly comparable with the measured multi-seed coverage
+  results above.
+- The density-estimate floor often dominates. With the selected `gamma = 0.1`
+  and 10 good trials, this sizing heuristic produces a floor of 100 trials for
+  the `l(x)` KDE.
 
 ## Operational caveats
 
 - The startup search space is fixed at construction and must stay static.
 - Design rows use `trial.number`, so parallel workers do not duplicate a row.
   A failed startup trial consumes its row permanently.
-- The sampler stores the design name, `n_init`, seed, and parameter list in
-  study system attributes. A worker with a different configuration raises
-  `ValueError`.
+- During startup, the sampler stores and compares the design name, `n_init`,
+  design seed, and parameter names in study system attributes. A mismatch
+  raises `ValueError`. It does not compare distribution definitions or TPE
+  keyword arguments, and it makes no configuration-checking promise after the
+  handoff to TPE.
 - Multi-objective studies work unchanged because `TPESampler` handles them.
 - `poisson_disk` runs `fill_space()` and then subsamples. Its cost grows quickly
   with `n` and `d`.
