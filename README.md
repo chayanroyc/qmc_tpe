@@ -242,7 +242,6 @@ three bins. `booster` uses its two categories. These levels produce
 `3 * 3 * 2 = 18` joint cells. With `coverage=1.0`, the function targets all
 18 cells.
 
-question:
 The middle section reports four estimates. Each answers a different question:
 
 | field | what it answers |
