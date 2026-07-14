@@ -4,65 +4,133 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Cite](https://img.shields.io/badge/cite-CITATION.cff-blue.svg)](CITATION.cff)
 
-TPE with a swappable space-filling startup design. scipy is the only dependency
-beyond optuna and numpy.
+`qmc_tpe` adds a space-filling startup phase to Optuna's TPE sampler. It uses
+Sobol, Latin hypercube, Halton, or another design for the first trials, then
+hands the study to standard TPE.
 
-## Why this exists
+Use it when each trial is expensive and you want the startup trials to cover
+the search space more evenly than independent random draws.
 
-Optuna's default TPE draws its startup trials uniformly at random. That works,
-but a space-filling design (Sobol, LHS, Halton, ...) covers the parameter space
-much more evenly with fewer points. This means TPE's Bayesian phase starts with
-a better picture of the landscape, which matters most when trials are expensive.
+## Why use qmc_tpe?
 
-`InitDesignTPESampler` is a drop-in replacement for `TPESampler` that runs a
-configurable space-filling startup, then hands off to standard TPE.
+- **Better startup coverage.** Low-discrepancy designs spread early trials
+  across the parameter space.
+- **One sampler for both phases.** The sampler switches from the startup design
+  to Optuna's TPE after `n_init` usable trials.
+- **Mixed parameter types.** It maps float, integer, logarithmic, stepped, and
+  categorical distributions from the same unit-cube design.
+- **Parallel study support.** Trial numbers select design rows, so workers do
+  not reuse the same row.
 
-## Usage
+## Installation
+
+Install the latest release from GitHub:
+
+```bash
+python -m pip install "qmc-tpe @ git+https://github.com/chayanroyc/qmc_tpe.git@v0.1.0"
+```
+
+`qmc_tpe` requires Python 3.9 or later, Optuna, NumPy, and SciPy.
+
+## Quick start
 
 ```python
-from optuna.distributions import FloatDistribution, IntDistribution, CategoricalDistribution
-from qmc_tpe import InitDesignTPESampler, available_designs
+import optuna
+from optuna.distributions import (
+    CategoricalDistribution,
+    FloatDistribution,
+    IntDistribution,
+)
+
+from qmc_tpe import InitDesignTPESampler
 
 space = {
-    "sf_dust":  FloatDistribution(low=0.1, high=10.0, log=True),
-    "sf_bc":    FloatDistribution(low=0.1, high=10.0, log=True),
-    "n_layers": IntDistribution(low=1, high=6),
-    "scheme":   CategoricalDistribution(choices=["gocart", "afwa", "shao"]),
+    "learning_rate": FloatDistribution(1e-4, 1e-1, log=True),
+    "depth": IntDistribution(2, 10),
+    "booster": CategoricalDistribution(["gbtree", "dart"]),
 }
 
 sampler = InitDesignTPESampler(
     space,
-    n_init=128,             # startup trials drawn from the design
-    design="sobol",         # or an InitDesign instance
+    n_init=32,
+    design="sobol",
     design_seed=42,
-    seed=0,                 # TPE seed
-    multivariate=True,      # any other TPESampler kwarg
+    seed=42,
 )
+study = optuna.create_study(direction="minimize", sampler=sampler)
 
-study = optuna.create_study(sampler=sampler, storage=PG_URL, study_name="inv")
-study.optimize(objective, n_trials=400, n_jobs=8)
+
+def objective(trial):
+    learning_rate = trial.suggest_float("learning_rate", 1e-4, 1e-1, log=True)
+    depth = trial.suggest_int("depth", 2, 10)
+    booster = trial.suggest_categorical("booster", ["gbtree", "dart"])
+    # Train and evaluate your model here.
+    return score
+
+
+study.optimize(objective, n_trials=100)
 ```
+
+> [!IMPORTANT]
+> Pass the full, fixed startup search space to the sampler. During the startup
+> phase, request the same parameter names and distributions in the objective.
+
+## How it works
+
+```text
+space-filling design -> n_init startup observations -> Optuna TPE
+```
+
+The design generates points in `[0, 1)^d`. Each point has one coordinate for
+each parameter.
+
+Parameter mapping converts each coordinate to an Optuna value. It handles the
+parameter's type and range.
+
+TPE takes over after the study has enough complete or pruned trials. It uses
+those trials to guide later suggestions.
+
+## When to use it
+
+Use `qmc_tpe` for:
+
+- Expensive objectives.
+- Fixed spaces with mixed parameter types.
+- Studies where early coverage matters.
+
+Prefer another sampler when:
+
+- Your space changes during the study or trials are very cheap. Use standard
+  `TPESampler`.
+- You want the whole study to use QMC. Use Optuna's `QMCSampler`.
+
+> [!TIP]
+> For Sobol designs, choose `n_init` as a power of two, such as 32, 64, or 128.
+> This preserves the sequence's balance properties.
+
+## Sampler configuration
 
 ### InitDesignTPESampler parameters
 
 | parameter | type | default | meaning |
 |---|---|---|---|
-| `search_space` | `dict[str, Distribution]` | required | The full parameter space. Must be fixed (no dynamic params). Every trial during startup is drawn from this space. |
-| `n_init` | `int` | 100 | How many trials to draw from the design before TPE takes over. Larger = better initial coverage, but delays Bayesian optimization. Use `suggest_n_init()` to pick a principled value. |
-| `design` | `str` or `InitDesign` | `"lhs"` | Which space-filling design to use. Pass a registry name (see `available_designs()`) or a custom object with a `generate(n, d, seed)` method. |
-| `design_seed` | `int` or `None` | 42 | Seed for the design generator. Independent of the TPE seed, so you can vary the design layout without changing TPE's Bayesian behavior. |
-| `**tpe_kwargs` | | | Anything else is forwarded to `optuna.samplers.TPESampler` (e.g. `seed`, `multivariate`, `n_ei_candidates`). Do not pass `n_startup_trials` -- it is forced to 0 because `n_init` replaces it. |
+| `search_space` | `dict[str, Distribution]` | required | The full parameter space. It must stay fixed. Every startup trial draws from this space. |
+| `n_init` | `int` | 100 | The number of trials from the design before TPE takes over. A larger value improves initial coverage but delays Bayesian optimization. Use `suggest_n_init()` to choose a value. |
+| `design` | `str` or `InitDesign` | `"lhs"` | The space-filling design. Pass a registry name from `available_designs()` or a custom object with a `generate(n, d, seed)` method. |
+| `design_seed` | `int` or `None` | 42 | The design-generator seed. It is separate from the TPE seed, so you can change the design layout without changing TPE's Bayesian behavior. |
+| `**tpe_kwargs` | | | Other arguments pass to `optuna.samplers.TPESampler`, such as `seed`, `multivariate`, and `n_ei_candidates`. Do not pass `n_startup_trials`; `n_init` replaces it. |
 
 `available_designs()` lists the registry.
 
-## Designs
+## Available designs
 
-A design generates `n` points in `d` dimensions, all in the unit cube [0, 1).
-These are then mapped to your actual parameter ranges (see Parameter mapping
-below). The key property is **low discrepancy**: the points fill the space
-more evenly than random sampling.
+A design generates `n` points in `d` dimensions in the unit cube `[0, 1)`.
+Parameter mapping then converts them to your parameter ranges. The table uses
+centered discrepancy, a measure of space coverage. Lower centered discrepancy
+means more even coverage. It does not guarantee a better optimization result.
 
-Mean centered discrepancy over 5 seeds, n=64, d=4 (lower is better; random ~0.018):
+Mean centered discrepancy over 5 seeds, `n=64`, `d=4` (lower is better; random
+is about `0.018`):
 
 | name | CD | notes |
 |---|---|---|
@@ -81,31 +149,31 @@ Mean centered discrepancy over 5 seeds, n=64, d=4 (lower is better; random ~0.01
 | `random` | 0.018 | default TPE startup, baseline |
 | `custom` | - | user-supplied (n, d) array in [0, 1); use for warm starts |
 
-Recommendation: `sobol` with n_init a power of 2. Use `lhs_cd` if you want an
-LHS guarantee (one point per stratum per axis) with good discrepancy.
+Use `sobol` with an `n_init` power of two. Use `lhs_cd` when you need one point
+per stratum on each axis and good discrepancy.
 
 ## Parameter mapping
 
-Design points live in [0, 1). Each coordinate is mapped to a parameter value:
+Design points use coordinates in `[0, 1)`. The sampler maps each coordinate to
+a parameter value:
 
-- **FloatDistribution**: linear interpolation from `low` to `high`. If `log=True`,
-  interpolation is in log-space (so the midpoint u=0.5 maps to the geometric
-  mean of `low` and `high`). If `step` is set, the result is snapped to the
-  nearest legal value.
-- **IntDistribution**: the [0, 1) interval is divided into equal-width strata,
-  one per legal integer value. `log` and `step` are respected. For example,
-  `IntDistribution(1, 4)` splits [0, 1) into 4 equal bins mapping to 1, 2, 3, 4.
-- **CategoricalDistribution**: the [0, 1) interval is divided into equal strata,
-  one per category. This means a QMC design covers categories evenly by
-  construction, unlike random startup which can over/under-sample categories.
+- **FloatDistribution:** Linear interpolation runs from `low` to `high`. If
+  `log=True`, interpolation runs in log-space. The midpoint `u=0.5` then maps
+  to the geometric mean of `low` and `high`. If `step` is set, the sampler
+  snaps the result to the nearest legal value.
+- **IntDistribution:** The sampler divides `[0, 1)` into equal-width strata,
+  one for each legal integer value. It respects `log` and `step`. For example,
+  `IntDistribution(1, 4)` divides `[0, 1)` into four equal bins that map to
+  1, 2, 3, and 4.
+- **CategoricalDistribution:** The sampler divides `[0, 1)` into equal strata,
+  one for each category. A quasi-Monte Carlo (QMC) design therefore covers
+  categories evenly by construction. Random startup can over-sample or
+  under-sample a category.
 
-## Sizing the startup phase
+## Choosing the startup size
 
-How many startup trials do you need? Too few and TPE starts with gaps in its
-picture of the landscape. Too many and you waste budget on pure exploration
-when TPE could already be exploiting good regions.
-
-`suggest_n_init()` answers this by combining three independent estimates:
+`suggest_n_init()` combines three estimates to choose a startup size. It
+measures coverage on the actual design instead of treating it as random draws.
 
 ```python
 from qmc_tpe import suggest_n_init
@@ -125,15 +193,15 @@ result = suggest_n_init(
 
 | parameter | type | default | meaning |
 |---|---|---|---|
-| `search_space` | `dict[str, Distribution]` | required | The full parameter space (same dict you pass to the sampler). |
-| `design` | `str` | `"sobol"` | Which design to measure coverage for. Different designs fill space at different rates, so the answer depends on the design. |
-| `dominant_params` | `list[str]` or `None` | all params | The parameters that actually drive your objective. Coverage is measured over combinations of these only. You typically know which 2-5 params matter most; listing all of them makes the combinatorics blow up (3^10 = 59049 cells). |
-| `bins_per_axis` | `int` | 3 | How finely to bin each continuous axis when measuring coverage. 3 means low/mid/high. Higher values demand more trials. Categoricals and small integers use their natural level count instead. |
-| `coverage` | `float` | 0.8 | Fraction of the joint cells you want occupied. 1.0 = every combination of low/mid/high has at least one trial. 0.8 = 80% of combinations are covered. Lower values need fewer trials. |
-| `gamma` | `float` | 0.1 | TPE's quantile split. The top `gamma` fraction of trials are "good" and used to fit the density l(x). Optuna's default is 0.1. This parameter feeds into the KDE floor calculation. |
-| `min_good_trials` | `int` | 10 | Minimum number of "good" trials needed for TPE's density estimate l(x) to be meaningful. With `gamma=0.1`, you need at least `min_good_trials / gamma` total trials before the KDE has enough data. |
-| `n_seeds` | `int` | 5 | How many random seeds to average over when measuring design coverage (1 for deterministic designs). |
-| `n_max` | `int` | 4096 | Upper bound on the binary search. If coverage can't be reached within this, a warning is raised. |
+| `search_space` | `dict[str, Distribution]` | required | The full parameter space. Pass the same dictionary that you pass to the sampler. |
+| `design` | `str` | `"sobol"` | The design used to measure coverage. Designs fill space at different rates, so the result depends on the design. |
+| `dominant_params` | `list[str]` or `None` | all params | The parameters that drive the objective. The function measures coverage over their combinations only. Listing all parameters can make the number of combinations grow quickly (`3^10 = 59049` cells). |
+| `bins_per_axis` | `int` | 3 | The number of bins for each continuous axis. `3` means low, middle, and high. Higher values need more trials. Categorical parameters and small integers use their natural number of levels. |
+| `coverage` | `float` | 0.8 | The fraction of joint cells to occupy. `1.0` targets every low/middle/high combination. `0.8` targets 80% of combinations. Lower values need fewer trials. |
+| `gamma` | `float` | 0.1 | TPE's quantile split. The top `gamma` fraction of trials are "good" and fit the density `l(x)`. Optuna's default is `0.1`. This value sets the density-estimate floor. |
+| `min_good_trials` | `int` | 10 | The minimum number of "good" trials for TPE's density estimate `l(x)`. With `gamma=0.1`, you need at least `min_good_trials / gamma` total trials before the estimate has enough data. |
+| `n_seeds` | `int` | 5 | The number of random seeds to average when measuring design coverage. Deterministic designs use `1`. |
+| `n_max` | `int` | 4096 | The upper bound for the binary search. The function raises a warning if it cannot reach coverage within this bound. |
 
 ### Interpreting the output
 
@@ -153,34 +221,35 @@ result = suggest_n_init(
 }
 ```
 
-**The bottom section** describes what you asked for: 5 dominant params, 3 bins
-each, producing `3^5 = 243` joint cells, with `coverage=1.0` targeting all 243.
+The bottom section describes your request: five dominant parameters, three
+bins each, and `3^5 = 243` joint cells. With `coverage=1.0`, it targets all
+243 cells.
 
-**The middle section** gives three independent estimates of how many trials you
-need, each answering a different question:
+The middle section gives three independent estimates. Each answers a different
+question:
 
 | field | what it answers |
 |---|---|
-| `n_design` | "How many points from this design until the coverage target is met?" Measured by actually generating the design and counting occupied cells, not a formula. |
-| `n_random_closed_form` | "How many *random* draws would it take?" This is the coupon collector expected value -- the classical answer if you weren't using a space-filling design. Reported as a baseline to show how much the design saves. |
-| `n_kde_floor` | "How many total trials does TPE need before its density estimate is usable?" Computed as `ceil(min_good_trials / gamma)`. With defaults (10 good points, gamma=0.1), this is 100. There's no point starting TPE if it doesn't have enough data to fit l(x). |
-| `n_doe_10d` | "What does the classical 10-points-per-dimension rule say?" (Loeppky, Sacks & Welch 2009.) Just a sanity cross-check, not used in the final answer. |
+| `n_design` | How many points from this design meet the coverage target? The function generates the design and counts occupied cells. It does not use a formula. |
+| `n_random_closed_form` | How many random draws would it take? This is the coupon collector expected value. It is the classical answer without a space-filling design. It shows how much the design saves. |
+| `n_kde_floor` | How many total trials does TPE need before its density estimate is usable? It is `ceil(min_good_trials / gamma)`. With the defaults of 10 good points and `gamma=0.1`, it is 100. |
+| `n_doe_10d` | What does the classical 10-points-per-dimension rule say? Loeppky, Sacks & Welch (2009) provide this sanity check. The function does not use it in the final answer. |
 
-**The top line** is the recommendation:
+The top line is the recommendation:
 
     n_init = max(n_design, n_kde_floor)
 
-rounded up to the next power of 2 if the design is Sobol (for its balance
-properties). This rounding can be costly -- e.g. 1109 jumps to 2048. If the
-jump is too large, consider:
+For Sobol, the function rounds this value up to the next power of two. This
+preserves its balance properties. The rounding can be costly. For example,
+1109 becomes 2048. If the jump is too large:
 
-- Lowering `coverage` (e.g. 0.9 instead of 1.0) to reduce `n_design`
-- Using `lhs_cd` instead of `sobol` to avoid the power-of-2 rounding
-- Reducing `dominant_params` to the 2-3 that matter most
+- Lower `coverage`, such as from `1.0` to `0.9`, to reduce `n_design`.
+- Use `lhs_cd` instead of `sobol` to avoid power-of-two rounding.
+- Reduce `dominant_params` to the two or three that matter most.
 
 ### Coverage comparison
 
-n needed for full coverage of 27 cells (3 dominant params, 3 bins):
+Trials needed for full coverage of 27 cells (3 dominant parameters, 3 bins):
 
 | design | n |
 |---|---|
@@ -192,42 +261,63 @@ n needed for full coverage of 27 cells (3 dominant params, 3 bins):
 | `poisson_disk` | 164 |
 | `random` | 166 (closed form: 105 expected, 166 to be at the median) |
 
-### Caveats on the heuristic
+### Limits of the heuristic
 
-- `dominant_params` is your guess. Coverage over all d params is hopeless past
-  d ~ 5, and the function warns above 10^5 joint cells
-- the coupon collector formula sizes *random* draws. Applying it to a QMC startup
-  overstates the cost by roughly 2x at full coverage, which is the point of using
-  the simulation instead
-- the KDE floor often dominates: with gamma = 0.1 and 10 good points required, no
-  startup below 100 trials gives TPE a usable l(x)
+- `dominant_params` is your estimate. Coverage over all `d` parameters becomes
+  impractical past `d ~ 5`, and the function warns above `10^5` joint cells.
+- The coupon collector formula sizes random draws. Using it for a QMC startup
+  overstates the cost by roughly 2x at full coverage. The simulation avoids
+  that overestimate.
+- The density-estimate floor often dominates. With `gamma = 0.1` and 10 good
+  points, a startup below 100 trials does not give TPE enough data for `l(x)`.
 
-## Caveats
+## Operational caveats
 
-- The startup search space is fixed at construction and must be static
-- Design rows are indexed by `trial.number`, so parallel workers never duplicate a
-  row, but a FAILed startup trial consumes its row permanently
-- The design name, n_init, seed and parameter list are written to study system attrs;
-  a worker attaching with a different config raises ValueError
-- Multi-objective works unchanged (TPESampler handles it natively)
-- `poisson_disk` runs `fill_space()` then subsamples; cost grows quickly with n and d
+- The startup search space is fixed at construction and must stay static.
+- Design rows use `trial.number`, so parallel workers do not duplicate a row.
+  A failed startup trial consumes its row permanently.
+- The sampler stores the design name, `n_init`, seed, and parameter list in
+  study system attributes. A worker with a different configuration raises
+  `ValueError`.
+- Multi-objective studies work unchanged because `TPESampler` handles them.
+- `poisson_disk` runs `fill_space()` and then subsamples. Its cost grows quickly
+  with `n` and `d`.
+
+## Source layout
+
+```text
+qmc_tpe/
+├── sampler.py          # Optuna sampler and startup-to-TPE handoff
+├── init_designs.py     # Space-filling design implementations and registry
+├── param_mapping.py    # Unit-cube to Optuna distribution mapping
+├── heuristics.py       # Startup-size coverage heuristic
+├── tests_qmc_tpe.py    # Sampler, mapping, design, and parallel tests
+└── tests_heuristics.py # Startup-size heuristic tests
+```
+
+## Contributing
+
+Issues and focused pull requests are welcome. To set up a development checkout:
+
+```bash
+git clone https://github.com/chayanroyc/qmc_tpe.git
+cd qmc_tpe
+python -m pip install -e '.[test]'
+python -m pytest -q
+```
+
+Please add or update tests when you change sampler behavior, parameter mapping,
+startup designs, or sizing logic. The GitHub Actions workflow runs the suite on
+Python 3.10, 3.11, and 3.12.
 
 ## Citation
 
 If you use `qmc_tpe` in research or published work, please cite the software
-using the metadata in [`CITATION.cff`](CITATION.cff). GitHub also provides a
-**Cite this repository** menu with ready-to-copy citation formats.
+using the metadata in [`CITATION.cff`](CITATION.cff).
 
 Author: Chayan Roychoudhury
 ([ORCID 0000-0001-5008-5522](https://orcid.org/0000-0001-5008-5522)).
 
-## Tests
+## License
 
-```
-pytest -q tests_qmc_tpe.py tests_heuristics.py
-```
-
-57 tests across `tests_qmc_tpe.py` and `tests_heuristics.py`: shape and bounds per design, discrepancy vs random, maximin for poisson,
-mapping for float/int/categorical incl. log and step, exact TPE takeover at n_init,
-pruned trials counting toward startup, seed reproducibility, parallel SQLite with no
-duplicated rows, config-mismatch rejection, multi-objective, custom warm starts.
+`qmc_tpe` is available under the [MIT License](LICENSE).
