@@ -4,10 +4,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Cite](https://img.shields.io/badge/cite-CITATION.cff-blue.svg)](CITATION.cff)
 
-`qmc_tpe` adds a space-filling quasi-Monte Carlo (QMC) startup phase to
-Optuna's tree-structured Parzen estimator (TPE) sampler. It uses Sobol, Latin
-hypercube, Halton, or another design for the first trials, then hands the study
-to standard TPE.
+`qmc_tpe` adds a space-filling startup phase to Optuna's tree-structured
+Parzen estimator (TPE) sampler. It can use quasi-Monte Carlo (QMC) methods such
+as Sobol and Halton, Latin hypercube sampling, random points, or a custom
+design. It then hands the study to standard TPE.
 
 Use it when each trial is expensive and you want the startup trials to cover
 the search space more evenly than independent random draws.
