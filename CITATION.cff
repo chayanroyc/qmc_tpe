@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use qmc_tpe in your work, please cite it using this metadata."
+type: software
+title: "qmc_tpe: Space-filling startup designs for Optuna TPE"
+authors:
+  - family-names: Roychoudhury
+    given-names: Chayan
+    orcid: https://orcid.org/0000-0001-5008-5522
+repository-code: https://github.com/chayanroyc/qmc_tpe
+version: 0.1.0
+date-released: 2026-07-14
+license: MIT
