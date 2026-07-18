@@ -237,6 +237,8 @@ class CustomDesign:
         self.points = np.asarray(points, dtype=float)
         if self.points.ndim != 2:
             raise ValueError("points must be 2-D with shape (n, d).")
+        if not np.isfinite(self.points).all():
+            raise ValueError("points must contain only finite values.")
         if self.points.min() < 0.0 or self.points.max() >= 1.0:
             raise ValueError("points must lie in [0, 1).")
 

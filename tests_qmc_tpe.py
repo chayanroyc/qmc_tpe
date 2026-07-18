@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import warnings
 
 import numpy as np
@@ -226,6 +227,138 @@ def test_config_mismatch_is_rejected(tmp_path):
     )
     with pytest.raises(ValueError, match="differs"):
         study2.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=1)
+
+
+def test_config_distribution_mismatch_is_rejected(tmp_path):
+    url = f"sqlite:///{tmp_path}/distribution-mismatch.db"
+    study = optuna.create_study(
+        storage=url,
+        study_name="distribution-mismatch",
+        sampler=InitDesignTPESampler(
+            {"x": FloatDistribution(low=0.0, high=1.0)},
+            n_init=4,
+            design="lhs",
+            design_seed=1,
+        ),
+    )
+    study.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=1)
+
+    study2 = optuna.load_study(
+        storage=url,
+        study_name="distribution-mismatch",
+        sampler=InitDesignTPESampler(
+            {"x": FloatDistribution(low=0.0, high=2.0)},
+            n_init=4,
+            design="lhs",
+            design_seed=1,
+        ),
+    )
+    with pytest.raises(ValueError, match="differs"):
+        study2.optimize(lambda t: t.suggest_float("x", 0, 2), n_trials=1)
+
+
+def test_config_includes_supported_distribution_definitions():
+    sampler = InitDesignTPESampler(
+        {
+            "f": FloatDistribution(low=0.0, high=1.0, step=0.25),
+            "i": IntDistribution(low=1, high=9, step=2),
+            "c": CategoricalDistribution(choices=["a", "b"]),
+        },
+        n_init=2,
+        design="lhs",
+    )
+    config = json.loads(sampler._config())
+    assert config["distributions"] == {
+        "f": {"type": "float", "low": 0.0, "high": 1.0, "log": False, "step": 0.25},
+        "i": {"type": "int", "low": 1, "high": 9, "log": False, "step": 2},
+        "c": {"type": "categorical", "choices": ["a", "b"]},
+    }
+
+
+def test_config_custom_points_mismatch_is_rejected(tmp_path):
+    url = f"sqlite:///{tmp_path}/custom-mismatch.db"
+    space = {"x": FloatDistribution(low=0.0, high=1.0)}
+    study = optuna.create_study(
+        storage=url,
+        study_name="custom-mismatch",
+        sampler=InitDesignTPESampler(
+            space,
+            n_init=2,
+            design=CustomDesign(np.array([[0.1], [0.9]])),
+            design_seed=1,
+        ),
+    )
+    study.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=1)
+
+    study2 = optuna.load_study(
+        storage=url,
+        study_name="custom-mismatch",
+        sampler=InitDesignTPESampler(
+            space,
+            n_init=2,
+            design=CustomDesign(np.array([[0.2], [0.8]])),
+            design_seed=1,
+        ),
+    )
+    with pytest.raises(ValueError, match="differs"):
+        study2.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=1)
+
+
+def test_custom_design_rejects_non_finite_points():
+    with pytest.raises(ValueError, match="finite"):
+        CustomDesign(np.array([[np.nan]]))
+
+
+def test_sampler_rejects_non_finite_design_output():
+    class InvalidDesign:
+        name = "invalid"
+
+        def generate(self, n, d, seed):
+            return np.full((n, d), np.nan)
+
+    with pytest.raises(ValueError, match="finite"):
+        InitDesignTPESampler(
+            {"x": FloatDistribution(low=0.0, high=1.0)},
+            n_init=1,
+            design=InvalidDesign(),
+        )
+
+
+@pytest.mark.parametrize("bad_value", [-1e-9, 1.0])
+def test_sampler_rejects_out_of_range_design_output(bad_value):
+    class InvalidDesign:
+        name = "invalid"
+
+        def generate(self, n, d, seed):
+            return np.full((n, d), bad_value)
+
+    with pytest.raises(ValueError, match=r"lie in \[0, 1\)"):
+        InitDesignTPESampler(
+            {"x": FloatDistribution(low=0.0, high=1.0)},
+            n_init=1,
+            design=InvalidDesign(),
+        )
+
+
+def test_design_metadata_does_not_affect_config():
+    class DesignWithMetadata:
+        name = "metadata"
+        points = "unrelated metadata"
+
+        def generate(self, n, d, seed):
+            return np.zeros((n, d))
+
+    sampler = InitDesignTPESampler(
+        {"x": FloatDistribution(low=0.0, high=1.0)},
+        n_init=1,
+        design=DesignWithMetadata(),
+    )
+    assert "points_sha256" not in sampler._config()
+
+
+def test_empty_search_space_is_supported():
+    sampler = InitDesignTPESampler({}, n_init=1, design="random")
+    assert sampler._points.shape == (1, 0)
 
 
 # 6. Multi-objective.

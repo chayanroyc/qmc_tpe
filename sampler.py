@@ -2,16 +2,55 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 
+import numpy as np
 import optuna
-from optuna.distributions import BaseDistribution
+from optuna.distributions import (
+    BaseDistribution,
+    CategoricalDistribution,
+    FloatDistribution,
+    IntDistribution,
+)
 from optuna.trial import TrialState
 
-from .init_designs import InitDesign, available_designs, get_design
+from .init_designs import CustomDesign, InitDesign, available_designs, get_design
 from .param_mapping import map_row
 
 _CONFIG_KEY = "qmc_tpe:init_config"
+
+
+def _distribution_config(dist: BaseDistribution) -> dict:
+    if isinstance(dist, FloatDistribution):
+        return {
+            "type": "float",
+            "low": dist.low,
+            "high": dist.high,
+            "log": dist.log,
+            "step": dist.step,
+        }
+    if isinstance(dist, IntDistribution):
+        return {
+            "type": "int",
+            "low": dist.low,
+            "high": dist.high,
+            "log": dist.log,
+            "step": dist.step,
+        }
+    if isinstance(dist, CategoricalDistribution):
+        return {"type": "categorical", "choices": list(dist.choices)}
+    raise TypeError(f"Unsupported distribution: {type(dist).__name__}")
+
+
+def _design_config(design: InitDesign) -> dict:
+    config = {"name": getattr(design, "name", type(design).__name__)}
+    if isinstance(design, CustomDesign):
+        points = design.points
+        array = np.ascontiguousarray(np.asarray(points, dtype=np.float64))
+        config["points_shape"] = list(array.shape)
+        config["points_sha256"] = hashlib.sha256(array.tobytes()).hexdigest()
+    return config
 
 
 class InitDesignTPESampler(optuna.samplers.TPESampler):
@@ -62,23 +101,34 @@ class InitDesignTPESampler(optuna.samplers.TPESampler):
         self._n_init = n_init
         self._design = get_design(design)
         self._design_seed = design_seed
-        self._points = self._design.generate(n_init, len(self._names), design_seed)
+        self._points = np.asarray(
+            self._design.generate(n_init, len(self._names), design_seed), dtype=float
+        )
 
         if self._points.shape != (n_init, len(self._names)):
             raise ValueError(
                 f"Design returned shape {self._points.shape}, "
                 f"expected ({n_init}, {len(self._names)})."
             )
+        if not np.isfinite(self._points).all():
+            raise ValueError("Design output must contain only finite values.")
+        if self._points.size and (
+            self._points.min() < 0.0 or self._points.max() >= 1.0
+        ):
+            raise ValueError("Design output must lie in [0, 1).")
 
     # -- config bookkeeping -------------------------------------------------
 
     def _config(self) -> str:
         return json.dumps(
             {
-                "design": getattr(self._design, "name", type(self._design).__name__),
+                "design": _design_config(self._design),
                 "n_init": self._n_init,
                 "design_seed": self._design_seed,
                 "params": self._names,
+                "distributions": {
+                    name: _distribution_config(self._space[name]) for name in self._names
+                },
             },
             sort_keys=True,
         )

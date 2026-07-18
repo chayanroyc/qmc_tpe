@@ -306,10 +306,15 @@ comparable.
 - Design rows use `trial.number`, so parallel workers do not duplicate a row.
   A failed startup trial consumes its row permanently.
 - During startup, the sampler stores and compares the design name, `n_init`,
-  design seed, and parameter names in study system attributes. A mismatch
-  raises `ValueError`. It does not compare distribution definitions or TPE
-  keyword arguments, and it makes no configuration-checking promise after the
-  handoff to TPE.
+  design seed, parameter names, and supported distribution definitions in study
+  system attributes. For `CustomDesign`, it also compares a hash of the point
+  array. A mismatch raises `ValueError`. It does not compare TPE keyword
+  arguments, and it makes no configuration-checking promise after the handoff
+  to TPE.
+- The initial system-attribute write is not an atomic compare-and-set across
+  all storage backends. If incompatible workers initialize a fresh study at
+  exactly the same time, the last write can still win; start workers with the
+  same configuration.
 - Multi-objective studies work unchanged because `TPESampler` handles them.
 - `poisson_disk` runs `fill_space()` and then subsamples. Its cost grows quickly
   with `n` and `d`.
