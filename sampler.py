@@ -20,6 +20,7 @@ from .init_designs import CustomDesign, InitDesign, available_designs, get_desig
 from .param_mapping import map_row
 
 _CONFIG_KEY = "qmc_tpe:init_config"
+_MISSING = object()
 
 
 def _distribution_config(dist: BaseDistribution) -> dict:
@@ -170,18 +171,29 @@ class InitDesignTPESampler(optuna.samplers.TPESampler):
 
         stored = json.loads(stored_raw)
         current = json.loads(self._config())
+        message = (
+            "Startup design config differs from the one already stored in this "
+            f"study.\n  stored: {stored_raw}\n  this worker: {self._config()}"
+        )
+        if isinstance(stored.get("design"), str):
+            # This branch accepts configs written by v0.1.0, which stored fewer keys.
+            same = (
+                stored["design"] == current["design"]["name"]
+                and stored.get("n_init", _MISSING) == current["n_init"]
+                and stored.get("design_seed", _MISSING) == current["design_seed"]
+                and stored.get("params", _MISSING) == current["params"]
+            )
+            if not same:
+                raise ValueError(message)
+            return
         fingerprint = "design_output_sha256"
         if fingerprint not in stored:
-            # Config written by v0.1.0 has no output fingerprint.
+            # Config written before the output fingerprint was added.
             current.pop(fingerprint, None)
         if stored == current:
             return
 
         other_keys = {k for k in set(stored) | set(current) if stored.get(k) != current.get(k)}
-        message = (
-            "Startup design config differs from the one already stored in this "
-            f"study.\n  stored: {stored_raw}\n  this worker: {self._config()}"
-        )
         if other_keys != {fingerprint}:
             raise ValueError(message)
         if self._design_seed is None or not self._builtin_design:

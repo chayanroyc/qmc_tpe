@@ -285,8 +285,11 @@ different criterion, so the two are not comparable.
   it also compares a hash of the point array. It also compares a fingerprint of
   the design output points. A mismatch raises `ValueError`. A fingerprint-only
   mismatch raises `ValueError` when `design_seed` is `None` or the design is a
-  custom object, and only warns for a registry design with an integer seed. The
-  sampler does not compare TPE keyword arguments, and it checks nothing after
+  custom object, and only warns for a registry design with an integer seed.
+  Studies started with v0.1.0 can still be resumed; for them only the design
+  name, `n_init`, `design_seed` and parameter names are compared. For a custom
+  design, v0.1.0 stored no points hash, so changed custom points are not
+  detected. The sampler does not compare TPE keyword arguments, and it checks nothing after
   the handoff to TPE.
 - The initial system-attribute write is not an atomic compare-and-set across
   all storage backends. If incompatible workers initialize a fresh study at the

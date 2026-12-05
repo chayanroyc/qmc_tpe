@@ -230,6 +230,44 @@ def test_config_mismatch_is_rejected(tmp_path):
         study2.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=1)
 
 
+def _v010_study(tmp_path, name, **overrides):
+    def make():
+        return InitDesignTPESampler(_FSPACE, n_init=4, design="lhs", design_seed=5)
+
+    study, study2 = _two_samplers_same_study(tmp_path, name, make, make)
+    old = {"design": "lhs", "n_init": 4, "design_seed": 5, "params": ["x"]}
+    old.update(overrides)
+    study._storage.set_study_system_attr(
+        study._study_id, "qmc_tpe:init_config", json.dumps(old, sort_keys=True)
+    )
+    return study2
+
+
+def test_v010_config_is_accepted(tmp_path):
+    study2 = _v010_study(tmp_path, "v010-ok")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        study2.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=1)
+    assert not [w for w in caught if "differ" in str(w.message)]
+    after = study2._storage.get_study_system_attrs(study2._study_id)
+    assert json.loads(after["qmc_tpe:init_config"]) == {
+        "design": "lhs",
+        "n_init": 4,
+        "design_seed": 5,
+        "params": ["x"],
+    }
+
+
+@pytest.mark.parametrize(
+    "override",
+    [{"n_init": 8}, {"design": "sobol"}, {"design_seed": 2}, {"params": ["y"]}],
+)
+def test_v010_config_mismatch_is_rejected(tmp_path, override):
+    study2 = _v010_study(tmp_path, "v010-bad", **override)
+    with pytest.raises(ValueError, match="differs"):
+        study2.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=1)
+
+
 def test_config_distribution_mismatch_is_rejected(tmp_path):
     url = f"sqlite:///{tmp_path}/distribution-mismatch.db"
     study = optuna.create_study(
