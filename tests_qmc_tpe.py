@@ -584,3 +584,8 @@ def test_check_config_warns_once_without_storage():
         sampler._check_config(stub)
     runtime = [w for w in caught if issubclass(w.category, RuntimeWarning)]
     assert len(runtime) == 1
+
+
+def test_default_n_init_is_10():
+    sampler = InitDesignTPESampler(_FSPACE)
+    assert sampler._n_init == 10

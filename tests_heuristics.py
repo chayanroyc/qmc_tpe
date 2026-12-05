@@ -26,7 +26,7 @@ SPACE = {
     "s": CategoricalDistribution(choices=["u", "v", "w"]),
 }
 DOM = ["a", "b", "c"]
-KW = dict(dominant_params=DOM, bins_per_axis=3, min_good_trials=1, gamma=0.1)
+KW = dict(dominant_params=DOM, bins_per_axis=3)
 
 
 # Closed form matches a Monte Carlo coupon collector simulation.
@@ -74,7 +74,7 @@ def test_monotone_in_coverage():
 
 # Fewer dominant params means fewer trials.
 def test_fewer_dominant_params_is_cheaper():
-    kw = dict(bins_per_axis=3, min_good_trials=1, gamma=0.1, coverage=1.0)
+    kw = dict(bins_per_axis=3, coverage=1.0)
     n2 = suggest_n_init(SPACE, design="lhs", dominant_params=["a", "b"], **kw)["n_design"]
     n3 = suggest_n_init(SPACE, design="lhs", dominant_params=DOM, **kw)["n_design"]
     assert n2 < n3
@@ -91,28 +91,88 @@ def test_effective_bins():
 def test_categorical_cardinality_drives_cells():
     r = suggest_n_init(
         SPACE, design="lhs", dominant_params=["a", "s"], bins_per_axis=3,
-        min_good_trials=1, coverage=1.0,
+        coverage=1.0,
     )
     assert r["bins"] == {"a": 3, "s": 3}
     assert r["k_cells"] == 9
 
 
-# Sobol rounds n_init to a power of two; other designs do not.
-def test_sobol_power_of_two():
-    n = suggest_n_init(SPACE, design="sobol", coverage=1.0, **KW)["n_init"]
-    assert n & (n - 1) == 0
-    n_lhs = suggest_n_init(SPACE, design="lhs", coverage=1.0, **KW)["n_init"]
-    assert n_lhs > 0
+# Info fields: n_design for Sobol is measured, n_init is not tied to it.
+def test_sobol_info_fields():
+    r = suggest_n_init(SPACE, design="sobol", coverage=1.0, **KW)
+    assert r["n_design"] >= 1
+    assert r["n_init"] == 8
 
 
-# KDE floor dominates when the coverage requirement is trivial.
-def test_kde_floor_dominates():
-    r = suggest_n_init(
-        SPACE, design="lhs", dominant_params=["a"], bins_per_axis=2,
-        coverage=1.0, gamma=0.1, min_good_trials=10,
-    )
-    assert r["n_kde_floor"] == 100
-    assert r["n_init"] == 100
+def test_default_n_init():
+    for design in ("lhs", "random"):
+        r = suggest_n_init(SPACE, design=design, **KW)
+        assert r["n_init"] == 10
+        assert r["n_init_source"] == "default"
+    r = suggest_n_init(SPACE, design="sobol", **KW)
+    assert r["n_init"] == 8
+    assert r["n_init_source"] == "default"
+
+
+def test_startup_fraction():
+    r = suggest_n_init(SPACE, design="lhs", n_trials=1000, startup_fraction=0.05, **KW)
+    assert r["n_init"] == 50
+    assert r["n_init_source"] == "fraction"
+    r = suggest_n_init(SPACE, design="sobol", n_trials=1000, startup_fraction=0.05, **KW)
+    assert r["n_init"] == 32
+    assert r["n_init_source"] == "fraction"
+
+
+def test_min_startup_floor():
+    r = suggest_n_init(SPACE, design="lhs", n_trials=100, startup_fraction=0.05, **KW)
+    assert r["n_init"] == 10
+
+
+def test_cap_below_min_startup():
+    with pytest.warns(UserWarning, match="budget"):
+        r = suggest_n_init(
+            SPACE, design="lhs", n_trials=12, min_startup=10,
+            max_startup_fraction=0.5, **KW
+        )
+    assert r["n_init"] == 6
+    assert r["capped"] is True
+
+
+def test_startup_validation():
+    with pytest.raises(ValueError):
+        suggest_n_init(SPACE, startup_fraction=0.05)
+    with pytest.raises(ValueError):
+        suggest_n_init(SPACE, n_trials=100, startup_fraction=0.8, max_startup_fraction=0.5)
+    with pytest.raises(ValueError):
+        suggest_n_init(SPACE, n_trials=100, startup_fraction=0)
+    with pytest.raises(ValueError):
+        suggest_n_init(SPACE, min_startup=True)
+    with pytest.raises(ValueError):
+        suggest_n_init(SPACE, min_startup=0)
+
+
+def test_gamma_min_good_trials_deprecated():
+    base = suggest_n_init(SPACE, design="lhs", **KW)
+    assert base["n_kde_floor"] == 100
+    with pytest.warns(DeprecationWarning, match="no longer affect n_init"):
+        r = suggest_n_init(SPACE, design="lhs", gamma=0.05, min_good_trials=20, **KW)
+    assert r["n_kde_floor"] == 400
+    assert r["n_init"] == base["n_init"]
+    with pytest.warns(DeprecationWarning):
+        r = suggest_n_init(SPACE, design="lhs", min_good_trials=5, **KW)
+    assert r["n_kde_floor"] == 50
+    assert r["n_init"] == 10
+
+
+def test_large_space_skips_coverage():
+    big = {
+        f"x{i}": FloatDistribution(low=0.0, high=1.0) for i in range(11)
+    }  # 3^11 = 177147 cells
+    with pytest.warns(UserWarning, match="Coverage was skipped"):
+        r = suggest_n_init(big, design="lhs")
+    assert r["n_design"] is None
+    assert r["n_init"] == 10
+    assert r["k_cells"] == 3**11
 
 
 def test_bad_inputs():
@@ -123,36 +183,36 @@ def test_bad_inputs():
 
 
 def test_budget_cap_non_sobol():
-    base = suggest_n_init(SPACE, design="lhs", coverage=1.0, **KW)
-    assert base["n_init"] > 25
-    with pytest.warns(UserWarning, match="budget"):
-        r = suggest_n_init(SPACE, design="lhs", coverage=1.0, n_trials=50, **KW)
+    r = suggest_n_init(SPACE, design="lhs", n_trials=50, startup_fraction=0.5, **KW)
     assert r["n_init"] == 25
+    assert r["capped"] is False
+    with pytest.warns(UserWarning, match="budget"):
+        r = suggest_n_init(SPACE, design="lhs", n_trials=15, **KW)
+    assert r["n_init"] == 7
     assert r["capped"] is True
-    assert r["budget_cap"] == 25
-    assert r["n_init_uncapped"] == base["n_init"]
+    assert r["budget_cap"] == 7
+    assert r["n_init_uncapped"] == 10
 
 
 def test_budget_cap_sobol_power_of_two():
     with pytest.warns(UserWarning, match="budget"):
-        r = suggest_n_init(SPACE, design="sobol", coverage=1.0, n_trials=50, **KW)
-    assert r["n_init"] == 16
+        r = suggest_n_init(SPACE, design="sobol", n_trials=15, **KW)
+    assert r["n_init"] == 4
     assert r["capped"] is True
-    assert r["budget_cap"] == 25
+    assert r["budget_cap"] == 7
 
 
 def test_large_budget_no_cap():
-    base = suggest_n_init(SPACE, design="lhs", coverage=1.0, **KW)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        r = suggest_n_init(SPACE, design="lhs", coverage=1.0, n_trials=10_000, **KW)
-    assert r["n_init"] == base["n_init"]
+        r = suggest_n_init(SPACE, design="lhs", n_trials=10_000, **KW)
+    assert r["n_init"] == 10
     assert r["capped"] is False
     assert not any("budget" in str(x.message) for x in w)
 
 
 def test_no_budget_means_no_cap():
-    r = suggest_n_init(SPACE, design="lhs", coverage=1.0, **KW)
+    r = suggest_n_init(SPACE, design="lhs", **KW)
     assert r["budget_cap"] is None
     assert r["capped"] is False
     assert r["n_init_uncapped"] == r["n_init"]
@@ -182,3 +242,40 @@ def test_cap_float_flooring():
             max_startup_fraction=0.29, **KW
         )
     assert r["budget_cap"] == 29
+
+
+def test_n_trials_one():
+    with pytest.warns(UserWarning, match="budget"):
+        r = suggest_n_init(SPACE, design="lhs", n_trials=1, **KW)
+    assert r["n_init"] == 1
+
+
+def test_sobol_n_trials_two():
+    with pytest.warns(UserWarning, match="budget"):
+        r = suggest_n_init(SPACE, design="sobol", n_trials=2, **KW)
+    assert r["n_init"] == 1
+
+
+def test_sobol_fraction_equals_max():
+    r = suggest_n_init(
+        SPACE, design="sobol", n_trials=200, startup_fraction=0.5,
+        max_startup_fraction=0.5, **KW
+    )
+    assert r["n_init"] == 64
+
+
+def test_explicit_default_gamma_warns():
+    with pytest.warns(DeprecationWarning):
+        suggest_n_init(SPACE, design="lhs", gamma=0.1, **KW)
+
+
+def test_below_min_startup_message():
+    with pytest.warns(UserWarning, match="below min_startup"):
+        suggest_n_init(SPACE, design="lhs", n_trials=12, **KW)
+
+
+def test_bad_gamma_and_min_good_trials():
+    with pytest.raises(ValueError):
+        suggest_n_init(SPACE, gamma=0)
+    with pytest.raises(ValueError):
+        suggest_n_init(SPACE, min_good_trials=0)

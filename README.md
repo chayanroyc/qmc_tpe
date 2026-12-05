@@ -15,10 +15,10 @@ independent random draws.
 
 ## Installation
 
-Install the latest release from GitHub:
+Install from the main branch:
 
 ```bash
-python -m pip install "qmc-tpe @ git+https://github.com/chayanroyc/qmc_tpe.git@v0.1.0"
+python -m pip install "qmc-tpe @ git+https://github.com/chayanroyc/qmc_tpe.git"
 ```
 
 `qmc_tpe` requires Python 3.9 or later, Optuna, NumPy, and SciPy.
@@ -45,7 +45,7 @@ space = {
 
 sampler = InitDesignTPESampler(
     space,
-    n_init=128,
+    n_init=8,
     design="sobol",
     design_seed=42,
     seed=42,
@@ -89,7 +89,7 @@ Prefer another sampler in these cases:
 - You want the whole study to use QMC. Use Optuna's `QMCSampler`.
 
 > [!TIP]
-> For Sobol designs, choose `n_init` as a power of two, such as 32, 64, or 128.
+> For Sobol designs, choose `n_init` as a power of two, such as 8 or 16.
 > This preserves the sequence's balance properties.
 
 ## Sampler configuration
@@ -99,7 +99,7 @@ Prefer another sampler in these cases:
 | parameter | type | default | meaning |
 |---|---|---|---|
 | `search_space` | `dict[str, Distribution]` | required | The full parameter space. It must stay fixed. Every startup trial draws from this space. |
-| `n_init` | `int` | 100 | The number of trials from the design before TPE takes over. A larger value improves initial coverage but delays Bayesian optimization. Use `suggest_n_init()` to choose a value. |
+| `n_init` | `int` | 10 | The number of trials from the design before TPE takes over. 10 matches Optuna's default random startup. In the benchmark, 8 to 16 matched the default and 32 or more was worse. For Sobol use a power of two such as 8. See `suggest_n_init()`. |
 | `design` | `str` or `InitDesign` | `"lhs"` | The space-filling design. Pass a registry name from `available_designs()` or a custom object with a `generate(n, d, seed)` method. |
 | `design_seed` | `int` or `None` | 42 | The design-generator seed. It is separate from the TPE seed, so you can change the design layout without changing TPE's Bayesian behavior. With `None`, designs that use randomness (random, lhs variants, scrambled sobol and halton, poisson_disk, korobov, grid fill-in) give different points in each process, so resuming a study or running parallel workers raises an error during startup. Pass an integer. |
 | `**tpe_kwargs` | | | Other arguments pass to `optuna.samplers.TPESampler`, such as `seed`, `multivariate`, and `n_ei_candidates`. Do not pass `n_startup_trials`; `n_init` replaces it. |
@@ -167,8 +167,14 @@ a parameter value:
 
 ## Choosing the startup size
 
-`suggest_n_init()` measures coverage on the actual design instead of treating
-it as random draws. The example reuses the fixed `space` from the quick start.
+Recommendation: start small. Use about 10 startup trials, as Optuna does, and
+8 for Sobol. In the benchmark (60 tasks, 200 trials, 20 seeds), startup sizes
+of 8 to 16 matched Optuna's default TPE within noise. Sizes of 32 and 64 were
+clearly worse and needed 40 to 80% more trials to reach the same result. See
+[`benchmarks/results/summary.md`](benchmarks/results/summary.md) and
+[`benchmarks/results/speed.md`](benchmarks/results/speed.md).
+
+`suggest_n_init()` returns this small start by default:
 
 ```python
 from qmc_tpe import suggest_n_init
@@ -179,12 +185,26 @@ result = suggest_n_init(
     dominant_params=["learning_rate", "depth", "booster"],
     bins_per_axis=3,
     coverage=1.0,
-    gamma=0.1,
-    min_good_trials=10,
     n_seeds=5,
     base_seed=0,
 )
 ```
+
+If you set a trial budget, `startup_fraction` is an opt-in way to scale the
+start with it:
+
+```python
+suggest_n_init(space, design="lhs", n_trials=1000, startup_fraction=0.05)
+```
+
+This gives `max(min_startup, floor(startup_fraction * n_trials))`. The
+benchmark tested only a 200-trial budget, so no fraction value is backed by
+measurements. Large starts (for example 0.05 of 1000 trials = 50) were worse
+in that benchmark.
+
+The coverage numbers (`n_design` and the coverage comparison below) are for
+reference. Use them if you want more exploration than the default and accept
+the cost shown by the benchmark.
 
 ### Input parameters
 
@@ -195,22 +215,25 @@ result = suggest_n_init(
 | `dominant_params` | `list[str]` or `None` | all params | The parameters that drive the objective. The function measures coverage over their combinations only. Listing all parameters can make the number of combinations grow quickly (`3^10 = 59049` cells). |
 | `bins_per_axis` | `int` | 3 | The number of bins for each continuous axis. `3` means low, middle, and high (see References). Higher values need more trials. Categorical parameters and small integers use their natural number of levels. |
 | `coverage` | `float` | 0.8 | The fraction of joint cells to occupy. `1.0` targets every low/middle/high combination. `0.8` targets 80% of combinations. Lower values need fewer trials. |
-| `gamma` | `float` | 0.1 | The assumed fraction of trials TPE treats as "good". Those trials fit the good-sample density `l(x)`, a kernel density estimate (KDE). It sets the density-estimate floor. |
-| `min_good_trials` | `int` | 10 | The number of "good" trials the `l(x)` KDE should use. With `gamma=0.1`, this gives a 100-trial floor. It is a sizing assumption, not a hard requirement. |
+| `gamma` | `float` or `None` | `None` (0.1) | Deprecated. Info only: it sets `n_kde_floor` and does not affect `n_init`. Passing any value, even the old default, raises a `DeprecationWarning`. |
+| `min_good_trials` | `int` or `None` | `None` (10) | Deprecated. Info only: it sets `n_kde_floor = ceil(min_good_trials / gamma)` and does not affect `n_init`. Passing any value, even the old default, raises a `DeprecationWarning`. |
 | `n_seeds` | `int` | 5 | The number of random seeds to average when measuring design coverage. Deterministic designs use `1`. |
 | `base_seed` | `int` | 0 | The first seed used to measure design coverage. The function uses consecutive seeds from this value. |
 | `n_max` | `int` | 4096 | The upper bound for the binary search. The function raises a warning if it cannot reach coverage within this bound. |
 | `n_trials` | `int` or `None` | `None` | The total number of trials you plan to run. When set, `n_init` is capped at `max(1, floor(max_startup_fraction * n_trials))` (Sobol rounds the cap down to a power of two), and the function warns. |
 | `max_startup_fraction` | `float` | 0.5 | The largest share of `n_trials` used for startup. This is a project default, not a value from a paper. It keeps at least half the budget for TPE. |
+| `startup_fraction` | `float` or `None` | `None` | Opt-in share of `n_trials` for startup, in (0, 1] and at most `max_startup_fraction`. It needs `n_trials`. Untested beyond a 200-trial budget. |
+| `min_startup` | `int` | 10 | The default `n_init` (Optuna's default random startup count). It applies before Sobol rounding, so Sobol gets 8. |
 
 ### Interpreting the output
 
 ```python
 {
-    "n_init": 128,
-    "n_init_uncapped": 128,
+    "n_init": 8,
+    "n_init_uncapped": 8,
     "budget_cap": None,
     "capped": False,
+    "n_init_source": "default",
     "n_design": 70,
     "n_random_closed_form": 62.9,
     "n_doe_10d": 30,
@@ -233,33 +256,30 @@ The middle section reports these estimates:
 
 | field | meaning |
 |---|---|
-| `n_design` | The number of points from this design that meet the coverage target. The function generates the design and counts occupied cells. It does not use a formula. |
+| `n_design` | The number of points from this design that meet the coverage target. The function generates the design and counts occupied cells. It does not use a formula. It is `None` when the joint cell count exceeds `10^5`. |
 | `n_random_closed_form` | The expected count for independent random draws, from the coupon-collector formula. It is a reference value, not a measured result. |
-| `n_kde_floor` | The density-estimate floor, `ceil(min_good_trials / gamma)`. With 10 good trials and `gamma=0.1`, it is 100. |
+| `n_kde_floor` | The density-estimate floor, `ceil(min_good_trials / gamma)`. With 10 good trials and `gamma=0.1`, it is 100. Info only. |
 | `n_doe_10d` | The 10-runs-per-input rule of thumb (Chapman et al. 1994; Jones, Schonlau & Welch 1998), supported by Loeppky, Sacks & Welch (2009). It is a sanity check and does not enter the final answer. |
 
 The top line is the recommendation:
 
-    n_init = max(n_design, n_kde_floor)
+    n_init = min_startup                                        (default)
+    n_init = max(min_startup, floor(startup_fraction * n_trials))  (opt-in)
 
-Then three fields report the budget cap:
+`n_init_source` reports which rule applied (`"default"` or `"fraction"`). All
+the estimate fields above are info only and do not enter `n_init`.
+
+Then, if `n_trials` is set, the function caps the value at
+`max(1, floor(max_startup_fraction * n_trials))`. For Sobol, the function
+rounds the result down to a power of two, which preserves its balance
+properties. The rounding comes after `min_startup`, so the default 10 gives 8.
+Three fields report the budget cap:
 
 | field | meaning |
 |---|---|
-| `n_init_uncapped` | `n_init` before the budget cap. It equals `n_init` when `n_trials` is not given. |
+| `n_init_uncapped` | `n_init` before the budget cap (for Sobol, after rounding down to a power of two). It equals `n_init` when `n_trials` is not given. |
 | `budget_cap` | The cap from `n_trials` and `max_startup_fraction`, or `None` without `n_trials`. |
 | `capped` | `True` if the cap lowered `n_init`. |
-
-For Sobol, the function rounds this value up to the next power of two. This
-preserves its balance properties. Then, if `n_trials` is set, it caps the value
-at `max(1, floor(max_startup_fraction * n_trials))` (Sobol rounds the cap down
-to a power of two). In this example, `n_design` is 70 and
-`n_kde_floor` is 100. Their maximum is 100, which rounds up to `n_init=128`.
-If a power-of-two jump is too large:
-
-- Lower `coverage`, such as from `1.0` to `0.9`, to reduce `n_design`.
-- Use `lhs_cd` instead of `sobol` to avoid power-of-two rounding.
-- Reduce `dominant_params` to the two or three that matter most.
 
 ### Coverage comparison
 
@@ -283,8 +303,10 @@ different criterion, so the two are not comparable.
 
 - `dominant_params` is your estimate. Coverage over all `d` parameters becomes
   impractical past `d ~ 5`, and the function warns above `10^5` joint cells.
-- The density-estimate floor often dominates. With `gamma = 0.1` and 10 good
-  trials, the floor is 100 trials.
+- No fraction value is backed by measurements. The benchmark tested only a
+  200-trial budget and at most 10 dimensions.
+- `n_design` and the other estimates do not predict optimization speed. The
+  benchmark found larger starts, which meet the coverage targets, were worse.
 - Without `n_trials`, the function does not know your budget. Pass it so
   startup never uses more than `max_startup_fraction` of the trials.
 
@@ -324,9 +346,9 @@ Findings:
   average, but the difference is not significant.
 - At the same startup size, Sobol and LHS points do not clearly beat random
   points.
-- `suggest_n_init` with `n_trials=200` returns 64 for Sobol, the worst-ranked
-  Sobol size tested. Its good-trial floor of 100 is too large for a 200-trial
-  budget.
+- An earlier `suggest_n_init` rule returned 64 for Sobol at 200 trials, the
+  worst-ranked Sobol size tested. It came from an unsourced good-trial floor.
+  Now it returns 8 for Sobol by default.
 
 Speed to a target (`benchmarks/results/speed.md`): each setup is timed by how
 many trials it needs to match the default's result after 100 trials. The

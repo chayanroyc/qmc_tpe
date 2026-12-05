@@ -64,7 +64,9 @@ class InitDesignTPESampler(optuna.samplers.TPESampler):
         Fixed dict of ``name -> Distribution`` used during the startup phase.
         Float, Int and Categorical distributions are supported.
     n_init
-        Number of startup trials drawn from the design.
+        Number of startup trials drawn from the design. Default 10, which
+        matches Optuna's default number of random startup trials. For Sobol,
+        8 or another power of two keeps the sequence balanced.
     design
         Registry name (see ``available_designs()``) or an object exposing
         ``generate(n, d, seed) -> ndarray (n, d)`` in [0, 1).
@@ -89,7 +91,7 @@ class InitDesignTPESampler(optuna.samplers.TPESampler):
     def __init__(
         self,
         search_space: dict[str, BaseDistribution],
-        n_init: int = 100,
+        n_init: int = 10,
         design: str | InitDesign = "lhs",
         design_seed: int | None = 42,
         **tpe_kwargs,
