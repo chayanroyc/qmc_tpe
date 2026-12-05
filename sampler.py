@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import warnings
 
 import numpy as np
 import optuna
@@ -77,7 +78,10 @@ class InitDesignTPESampler(optuna.samplers.TPESampler):
     * Works for single- and multi-objective studies, and under parallel workers
       on an RDB, since design rows are indexed by ``trial.number``, which the
       storage guarantees is unique.
-    * A FAILed startup trial consumes its design row permanently.
+    * A failed startup trial uses up its design row; it is not retried. Only
+      COMPLETE and PRUNED trials count toward ``n_init``, so after failures the
+      extra trials (trial number >= ``n_init``) sample random values until
+      ``n_init`` trials have completed or been pruned. Then TPE takes over.
     * The startup search space must be static.
     """
 
@@ -100,6 +104,9 @@ class InitDesignTPESampler(optuna.samplers.TPESampler):
         self._names = list(search_space)
         self._n_init = n_init
         self._design = get_design(design)
+        self._builtin_design = isinstance(design, str)
+        self._warned_no_storage = False
+        self._warned_output_mismatch = False
         self._design_seed = design_seed
         self._points = np.asarray(
             self._design.generate(n_init, len(self._names), design_seed), dtype=float
@@ -117,6 +124,12 @@ class InitDesignTPESampler(optuna.samplers.TPESampler):
         ):
             raise ValueError("Design output must lie in [0, 1).")
 
+        # Quantized so tiny float noise does not change the fingerprint.
+        quantized = np.round(self._points * 2**32).astype(np.int64)
+        self._output_sha256 = hashlib.sha256(
+            np.ascontiguousarray(quantized).tobytes()
+        ).hexdigest()
+
     # -- config bookkeeping -------------------------------------------------
 
     def _config(self) -> str:
@@ -124,6 +137,7 @@ class InitDesignTPESampler(optuna.samplers.TPESampler):
             {
                 "design": _design_config(self._design),
                 "n_init": self._n_init,
+                "design_output_sha256": self._output_sha256,
                 "design_seed": self._design_seed,
                 "params": self._names,
                 "distributions": {
@@ -135,20 +149,61 @@ class InitDesignTPESampler(optuna.samplers.TPESampler):
 
     def _check_config(self, study: optuna.Study) -> None:
         """Persist the startup config, and fail loudly if a worker disagrees."""
-        try:
-            attrs = study._storage.get_study_system_attrs(study._study_id)
-            stored = attrs.get(_CONFIG_KEY)
-            if stored is None:
-                study._storage.set_study_system_attr(
-                    study._study_id, _CONFIG_KEY, self._config()
+        storage = getattr(study, "_storage", None)
+        study_id = getattr(study, "_study_id", None)
+        if storage is None or study_id is None:
+            if not self._warned_no_storage:
+                self._warned_no_storage = True
+                warnings.warn(
+                    "qmc_tpe cannot read this study's storage, so it cannot check "
+                    "that all workers use the same startup design.",
+                    RuntimeWarning,
+                    stacklevel=3,
                 )
-            elif stored != self._config():
-                raise ValueError(
-                    "Startup design config differs from the one already stored in this "
-                    f"study.\n  stored: {stored}\n  this worker: {self._config()}"
-                )
-        except AttributeError:
-            pass
+            return
+
+        attrs = storage.get_study_system_attrs(study_id)
+        stored_raw = attrs.get(_CONFIG_KEY)
+        if stored_raw is None:
+            storage.set_study_system_attr(study_id, _CONFIG_KEY, self._config())
+            return
+
+        stored = json.loads(stored_raw)
+        current = json.loads(self._config())
+        fingerprint = "design_output_sha256"
+        if fingerprint not in stored:
+            # Config written by v0.1.0 has no output fingerprint.
+            current.pop(fingerprint, None)
+        if stored == current:
+            return
+
+        other_keys = {k for k in set(stored) | set(current) if stored.get(k) != current.get(k)}
+        message = (
+            "Startup design config differs from the one already stored in this "
+            f"study.\n  stored: {stored_raw}\n  this worker: {self._config()}"
+        )
+        if other_keys != {fingerprint}:
+            raise ValueError(message)
+        if self._design_seed is None or not self._builtin_design:
+            raise ValueError(
+                message
+                + "\nThe startup design produced different points on this worker. "
+                "Common causes: design_seed is None for a design that uses "
+                "randomness, a custom design that changed, or different "
+                "numpy/scipy versions between workers. Pass an integer "
+                "design_seed and use the same library versions on every worker."
+            )
+        if self._warned_output_mismatch:
+            return
+        self._warned_output_mismatch = True
+        warnings.warn(
+            "Startup design points differ from the ones stored in this study, "
+            "probably because numpy or scipy versions differ between workers or "
+            "since the study started. Startup rows may not match the original "
+            "design.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     # -- startup phase ------------------------------------------------------
 

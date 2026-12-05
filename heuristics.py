@@ -98,11 +98,11 @@ def suggest_n_init(
         Registry name, or an object with ``generate(n, d, seed)``.
     dominant_params
         Names of the parameters that actually drive the objective. Coverage is
-        measured on these only. Defaults to all of them, which is conservative
-        and blows up quickly with dimension.
+        measured on these only. Defaults to all of them, which grows
+        quickly with dimension.
     bins_per_axis
-        Strata per continuous axis. 3 (low/mid/high) follows the Kaggle
-        analysis. Categoricals use their cardinality; small ints use their
+        Strata per continuous axis. 3 gives low/mid/high.
+        Categoricals use their cardinality; small ints use their
         level count.
     coverage
         Target fraction of joint cells to occupy. 1.0 means full coverage.
@@ -110,8 +110,8 @@ def suggest_n_init(
         TPE's quantile for the good/bad split. Optuna's default is
         min(ceil(0.1 * n), 25), so 0.1 matches it for n <= 250.
     min_good_trials
-        Points required on the good side for l(x) to be a meaningful KDE. With
-        gamma this sets a floor of ceil(min_good_trials / gamma) startup trials.
+        Points required on the good side for l(x). With gamma this sets a
+        floor of ceil(min_good_trials / gamma) startup trials.
     n_seeds
         Design realisations averaged per candidate n (1 for deterministic designs).
     n_max
@@ -151,7 +151,7 @@ def suggest_n_init(
     )
     target = m / k
 
-    # Coverage is monotone in n in expectation, so bisect. Grow the bracket first.
+    # Coverage is monotone in n in expectation, so bisect.
     hi = min(max(8, k), n_max)
     while _coverage(dsg, hi, len(names), cols, bins, seeds) < target and hi < n_max:
         hi = min(hi * 2, n_max)

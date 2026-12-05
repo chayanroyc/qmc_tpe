@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import types
 import warnings
 
 import numpy as np
@@ -25,7 +26,7 @@ N, D, SEED = 64, 4, 7
 DESIGNS = available_designs()
 
 
-# 1. Every design returns the right shape, stays in [0, 1), and (except for the
+# Every design returns the right shape, stays in [0, 1), and (except for the
 #    random baseline) has lower centered discrepancy than random.
 @pytest.mark.parametrize("name", DESIGNS)
 def test_shape_and_bounds(name):
@@ -76,7 +77,7 @@ def test_grid_is_exact_when_n_is_a_power():
     assert len(np.unique(pts, axis=0)) == 16
 
 
-# 2. Mapping: bounds, log, step, int and categorical.
+# Mapping: bounds, log, step, int and categorical.
 def test_map_float_linear():
     d = FloatDistribution(low=-3.0, high=5.0)
     assert map_unit(0.0, d) == pytest.approx(-3.0)
@@ -118,7 +119,7 @@ def test_map_categorical_is_stratified():
     assert {got.count(c) for c in "abc"} == {100}
 
 
-# 3. TPE takes over at exactly n_init completed trials, and the startup params
+# TPE takes over at exactly n_init completed trials, and the startup params
 #    match the design matrix row by row.
 def _space():
     return {
@@ -173,7 +174,7 @@ def test_pruned_trials_count_toward_startup():
     assert sampler._startup_finished(study)
 
 
-# 4. Reproducibility.
+# Reproducibility.
 def test_reproducible_with_seed():
     def run():
         s = InitDesignTPESampler(
@@ -192,7 +193,7 @@ def test_reproducible_with_seed():
     assert run() == run()
 
 
-# 5. Parallel workers on an RDB: no design row is used twice.
+# Parallel workers on an RDB: no design row is used twice.
 def test_parallel_rdb_unique_rows(tmp_path):
     url = f"sqlite:///{tmp_path}/p.db"
     space = {"x": FloatDistribution(low=0.0, high=1.0)}
@@ -361,7 +362,7 @@ def test_empty_search_space_is_supported():
     assert sampler._points.shape == (1, 0)
 
 
-# 6. Multi-objective.
+# Multi-objective.
 def test_multi_objective():
     space = {"x": FloatDistribution(low=0.0, high=1.0)}
     sampler = InitDesignTPESampler(space, n_init=8, design="sobol")
@@ -374,7 +375,7 @@ def test_multi_objective():
     assert study.best_trials
 
 
-# 7. Custom design (warm starts).
+# Custom design (warm starts).
 def test_custom_design():
     pts = np.array([[0.1], [0.9], [0.5]])
     space = {"x": FloatDistribution(low=0.0, high=10.0)}
@@ -389,3 +390,159 @@ def test_n_startup_trials_rejected():
         InitDesignTPESampler(
             {"x": FloatDistribution(low=0, high=1)}, n_init=4, n_startup_trials=10
         )
+
+
+# Failed startup trials use up their design row and are not retried.
+def test_failed_startup_trial_extra_trials_sample_randomly(monkeypatch):
+    space = {"x": FloatDistribution(low=0.0, high=1.0)}
+    sampler = InitDesignTPESampler(space, n_init=4, design="lhs", design_seed=3)
+    design_col = sampler._points[:, 0]
+
+    calls = {"n": 0}
+    real = sampler._random_sampler.sample_independent
+
+    def spy(*args, **kwargs):
+        calls["n"] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sampler._random_sampler, "sample_independent", spy)
+
+    counts = {}
+
+    def obj(trial):
+        x = trial.suggest_float("x", 0, 1)
+        counts[trial.number] = calls["n"]
+        if trial.number == 1:
+            raise RuntimeError("boom")
+        return x
+
+    study = optuna.create_study(sampler=sampler)
+    study.optimize(obj, n_trials=8, catch=(RuntimeError,))
+    trials = study.trials
+
+    assert trials[1].state == optuna.trial.TrialState.FAIL
+    # Trial 4 is the first extra trial: it went through the random sampler.
+    assert counts[4] == counts[3] + 1
+    assert not np.isclose(design_col, trials[4].params["x"]).any()
+    # At the start of trial 4 only 3 trials are COMPLETE, so it samples randomly.
+    # Once it completes, startup is over and later trials use TPE.
+    complete = [t for t in trials if t.state == optuna.trial.TrialState.COMPLETE]
+    assert len(complete) >= 4
+    assert sampler._startup_finished(study)
+    # Later trials do not use the random sampler.
+    for n in range(5, 8):
+        assert counts[n] == counts[4]
+
+
+# Design output fingerprint.
+def _two_samplers_same_study(tmp_path, name, make_a, make_b):
+    url = f"sqlite:///{tmp_path}/{name}.db"
+    study = optuna.create_study(storage=url, study_name=name, sampler=make_a())
+    study.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=1)
+    study2 = optuna.load_study(storage=url, study_name=name, sampler=make_b())
+    return study, study2
+
+
+_FSPACE = {"x": FloatDistribution(low=0.0, high=1.0)}
+
+
+def test_stochastic_design_with_no_seed_is_rejected(tmp_path):
+    def make():
+        return InitDesignTPESampler(_FSPACE, n_init=4, design="lhs", design_seed=None)
+
+    _, study2 = _two_samplers_same_study(tmp_path, "noseed", make, make)
+    with pytest.raises(ValueError, match="differs"):
+        study2.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=1)
+
+
+def test_deterministic_design_with_no_seed_is_accepted(tmp_path):
+    def make():
+        return InitDesignTPESampler(
+            _FSPACE, n_init=4, design="hammersley", design_seed=None
+        )
+
+    _, study2 = _two_samplers_same_study(tmp_path, "hammersley", make, make)
+    study2.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=1)
+
+
+def test_custom_designs_with_same_name_are_told_apart(tmp_path):
+    def make_class(value):
+        class Same:
+            name = "same"
+
+            def generate(self, n, d, seed):
+                return np.full((n, d), value)
+
+        return Same
+
+    A, B = make_class(0.25), make_class(0.75)
+
+    def make_a():
+        return InitDesignTPESampler(_FSPACE, n_init=2, design=A(), design_seed=1)
+
+    def make_b():
+        return InitDesignTPESampler(_FSPACE, n_init=2, design=B(), design_seed=1)
+
+    _, study2 = _two_samplers_same_study(tmp_path, "same-name", make_a, make_b)
+    with pytest.raises(ValueError, match="differs"):
+        study2.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=1)
+
+
+def test_config_without_output_fingerprint_is_accepted(tmp_path):
+    def make():
+        return InitDesignTPESampler(_FSPACE, n_init=4, design="lhs", design_seed=5)
+
+    study, study2 = _two_samplers_same_study(tmp_path, "old-format", make, make)
+    old = json.loads(make()._config())
+    old.pop("design_output_sha256")
+    study._storage.set_study_system_attr(
+        study._study_id, "qmc_tpe:init_config", json.dumps(old, sort_keys=True)
+    )
+    study2.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=1)
+
+
+def test_registry_design_with_seed_warns_on_output_mismatch(tmp_path):
+    def make():
+        return InitDesignTPESampler(_FSPACE, n_init=4, design="lhs", design_seed=5)
+
+    study, study2 = _two_samplers_same_study(tmp_path, "warn-mismatch", make, make)
+    stored = json.loads(
+        study._storage.get_study_system_attrs(study._study_id)["qmc_tpe:init_config"]
+    )
+    stored["design_output_sha256"] = "0" * 64
+    study._storage.set_study_system_attr(
+        study._study_id, "qmc_tpe:init_config", json.dumps(stored, sort_keys=True)
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        study2.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=2)
+    msgs = [w for w in caught if "Startup design points differ" in str(w.message)]
+    assert len(msgs) == 1
+    assert issubclass(msgs[0].category, RuntimeWarning)
+
+
+def test_matching_fingerprint_does_not_warn(tmp_path):
+    def make():
+        return InitDesignTPESampler(_FSPACE, n_init=4, design="lhs", design_seed=5)
+
+    _, study2 = _two_samplers_same_study(tmp_path, "match-fp", make, make)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        study2.optimize(lambda t: t.suggest_float("x", 0, 1), n_trials=2)
+    assert not [
+        w
+        for w in caught
+        if issubclass(w.category, RuntimeWarning)
+        and "Startup design points differ" in str(w.message)
+    ]
+
+
+def test_check_config_warns_once_without_storage():
+    sampler = InitDesignTPESampler(_FSPACE, n_init=2, design="lhs", design_seed=1)
+    stub = types.SimpleNamespace()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        sampler._check_config(stub)
+        sampler._check_config(stub)
+    runtime = [w for w in caught if issubclass(w.category, RuntimeWarning)]
+    assert len(runtime) == 1

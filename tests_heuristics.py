@@ -27,7 +27,7 @@ DOM = ["a", "b", "c"]
 KW = dict(dominant_params=DOM, bins_per_axis=3, min_good_trials=1, gamma=0.1)
 
 
-# 1. Closed form matches a Monte Carlo coupon collector simulation.
+# Closed form matches a Monte Carlo coupon collector simulation.
 @pytest.mark.parametrize("k,m", [(10, 10), (27, 22), (50, 40)])
 def test_closed_form_matches_simulation(k, m):
     rng = np.random.default_rng(0)
@@ -42,12 +42,12 @@ def test_closed_form_matches_simulation(k, m):
 
 
 def test_notebook_numbers():
-    # k = 27, full coverage ~105; 80% coverage ~43 (Kaggle notebook).
+    # k = 27, full coverage ~105; 80% coverage ~43.
     assert coupon_collector_partial(27, 27) == pytest.approx(105.07, abs=0.1)
     assert coupon_collector_partial(27, 22) == pytest.approx(43.4, abs=1.0)
 
 
-# 2. Space-filling designs need fewer trials than the random closed form.
+# Space-filling designs need fewer trials than the random closed form.
 @pytest.mark.parametrize("design", ["sobol", "lhs_cd", "halton", "hammersley"])
 def test_design_beats_random_closed_form(design):
     r = suggest_n_init(SPACE, design=design, coverage=1.0, **KW)
@@ -60,7 +60,7 @@ def test_random_design_reproduces_closed_form():
     assert 0.8 * r["n_random_closed_form"] < r["n_design"] < 2.0 * r["n_random_closed_form"]
 
 
-# 3. Monotone in coverage.
+# Monotone in coverage.
 def test_monotone_in_coverage():
     ns = [
         suggest_n_init(SPACE, design="lhs", coverage=c, **KW)["n_design"]
@@ -69,7 +69,7 @@ def test_monotone_in_coverage():
     assert ns == sorted(ns)
 
 
-# 4. Fewer dominant params means fewer trials.
+# Fewer dominant params means fewer trials.
 def test_fewer_dominant_params_is_cheaper():
     kw = dict(bins_per_axis=3, min_good_trials=1, gamma=0.1, coverage=1.0)
     n2 = suggest_n_init(SPACE, design="lhs", dominant_params=["a", "b"], **kw)["n_design"]
@@ -77,7 +77,7 @@ def test_fewer_dominant_params_is_cheaper():
     assert n2 < n3
 
 
-# 5. Bins: categoricals use cardinality, small ints use their level count.
+# Bins: categoricals use cardinality, small ints use their level count.
 def test_effective_bins():
     assert effective_bins(CategoricalDistribution(choices=["u", "v", "w", "x"]), 3) == 4
     assert effective_bins(IntDistribution(low=1, high=2), 3) == 2
@@ -94,7 +94,7 @@ def test_categorical_cardinality_drives_cells():
     assert r["k_cells"] == 9
 
 
-# 6. Sobol rounds n_init to a power of two; other designs do not.
+# Sobol rounds n_init to a power of two; other designs do not.
 def test_sobol_power_of_two():
     n = suggest_n_init(SPACE, design="sobol", coverage=1.0, **KW)["n_init"]
     assert n & (n - 1) == 0
@@ -102,7 +102,7 @@ def test_sobol_power_of_two():
     assert n_lhs > 0
 
 
-# 7. KDE floor dominates when the coverage requirement is trivial.
+# KDE floor dominates when the coverage requirement is trivial.
 def test_kde_floor_dominates():
     r = suggest_n_init(
         SPACE, design="lhs", dominant_params=["a"], bins_per_axis=2,
