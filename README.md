@@ -288,6 +288,49 @@ different criterion, so the two are not comparable.
 - Without `n_trials`, the function does not know your budget. Pass it so
   startup never uses more than `max_startup_fraction` of the trials.
 
+## Benchmark results
+
+`benchmarks/` compares the sampler with Optuna's default `TPESampler`, which
+starts with 10 random trials. It uses 60 tasks: HPOlib (4), HPOBench (8) and
+BBOB mixed-integer (24 functions in 5 and 10 dimensions). Each run has 200
+trials, and each setup is repeated with 20 seeds. The score is the distance
+from the known optimum. See `benchmarks/README.md` to reproduce the run and
+`benchmarks/results/summary.md` for all tables.
+
+![Average rank against startup size](benchmarks/results/rank_vs_ninit.png)
+
+Average rank after 200 trials (lower is better, suites weighted equally, 95%
+bootstrap interval over tasks):
+
+| Setup | Average rank | 95% interval |
+|---|---|---|
+| `random`, 10 startup trials | 4.59 | 3.47 to 5.85 |
+| `sobol`, 8 | 4.63 | 3.67 to 5.65 |
+| `lhs`, 8 | 4.97 | 3.98 to 6.03 |
+| Optuna default | 5.85 | 4.88 to 6.94 |
+| `sobol`, 16 | 5.89 | 4.85 to 7.01 |
+| `sobol`, 32 | 7.53 | 6.47 to 8.65 |
+| `sobol`, 64 | 9.88 | 9.36 to 10.39 |
+| `lhs`, 64 | 10.69 | 9.71 to 11.49 |
+
+Findings:
+
+- No setup beat the default on any task with statistical significance
+  (two-sided Mann-Whitney U per task, Holm correction, 20 seeds).
+- Large startups hurt. With 64 startup trials, results were significantly worse
+  than the default on 31 to 35 of 60 tasks after 50 trials, 14 to 18 after 100
+  trials and 2 to 3 after 200 trials, mostly on BBOB.
+- Small startups (8 to 16 trials) rank slightly better than the default on
+  average, but the difference is not significant.
+- At the same startup size, Sobol and LHS points do not clearly beat random
+  points.
+- `suggest_n_init` with `n_trials=200` returns 64 for Sobol, the worst-ranked
+  Sobol size tested. Its good-trial floor of 100 is too large for a 200-trial
+  budget.
+
+Scope: one budget (200 trials), at most 10 dimensions, and HPOlib and HPOBench
+search spaces are fully discrete.
+
 ## Operational caveats
 
 - The startup search space is fixed at construction.

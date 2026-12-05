@@ -1,0 +1,7 @@
+optuna==5.1.0
+optunahub==0.5.0
+simple-hpo-bench==0.2.0
+coco-experiment==2.8.4
+numpy==2.5.5
+scipy==1.18.1
+matplotlib==3.11.2
