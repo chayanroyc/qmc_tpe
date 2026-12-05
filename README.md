@@ -328,6 +328,15 @@ Findings:
   Sobol size tested. Its good-trial floor of 100 is too large for a 200-trial
   budget.
 
+Speed to a target (`benchmarks/results/speed.md`): each setup is timed by how
+many trials it needs to match the default's result after 100 trials. The
+default needs 85 trials (median over seeds, averaged over tasks). `sobol` with
+8 startup trials needs 83, `lhs` with 8 needs 89 and `random` with 10 needs 81.
+`sobol` with 32 needs 118 and `sobol` with 64 needs 154. A `random` 10-trial
+start works like the default yet differs from it by up to about 14% by chance,
+so the small-start differences are noise. A check that fed identical startup
+points to both samplers gave identical results, so the sampler adds no bias.
+
 Scope: one budget (200 trials), at most 10 dimensions, and HPOlib and HPOBench
 search spaces are fully discrete.
 

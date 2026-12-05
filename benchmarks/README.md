@@ -54,6 +54,25 @@ the cache. `run.py` is resumable: rerun the same command to skip finished
 `analyze.py` writes `results/summary.md` and `results/rank_vs_ninit.png`.
 Raw CSVs in `results/` are git-ignored.
 
+## Speed to target
+
+`run.py --trace PATH` also writes one line per run (task, config, seed, then
+the best-so-far oracle regret after each trial, `;`-joined). A run counts as
+complete for resume only if both the CSV and the trace file have it.
+`speed.py` reads the traces and, per task, takes default TPE's median oracle
+regret after k trials (k = 25, 50, 100, 200) as the target, using the upper
+median (11th smallest of 20 seeds) so that at least half of default's runs
+reach it by trial k. It reports how many trials each config needs to reach it
+(censored runs count as n_trials + 1), the success rate (share of runs that
+reach the target at any trial within n_trials), and the geometric-mean
+speed-up vs default. random-10 behaves like default, so its speed-up shows
+the size of seed noise.
+Output: `results/speed.md` and `results/speed.png`.
+
+```
+.venv-bench/bin/python benchmarks/speed.py benchmarks/results/traces.csv
+```
+
 ## Pilot
 
 `--pilot` runs 3 tasks x 13 configs x 3 seeds. It checks the harness and gives

@@ -159,6 +159,7 @@ def run_one(task, config, seed, n_trials):
 
         trials = sorted(study.trials, key=lambda t: t.number)
         rows_data = []
+        trace = []
         best = None
         oracle = None  # best true value among all evaluated configs
         for t in trials:
@@ -168,6 +169,8 @@ def run_one(task, config, seed, n_trials):
             tt = t.value if tt is None else tt
             if oracle is None or (tt > oracle if maximize else tt < oracle):
                 oracle = tt
+            traw = (optimum - oracle) if maximize else (oracle - optimum)
+            trace.append(max(traw, 0.0))
             k = t.number + 1
             if k in CHECKPOINTS and k <= n_trials:
                 tv = true_value(task, problem, best.params)
@@ -192,10 +195,10 @@ def run_one(task, config, seed, n_trials):
             "incumbent_params": json.dumps(params, sort_keys=True),
             "run_seconds": round(secs, 3), "n_warnings": len(caught),
         })
-    return rows
+    return rows, ";".join(repr(float(x)) for x in trace)
 
 
-def clean_output(path, expected):
+def clean_output(path, expected, restrict=None):
     """Drop incomplete groups and duplicate rows, rewrite atomically.
 
     Returns the set of complete (task, config, seed) groups.
@@ -209,7 +212,8 @@ def clean_output(path, expected):
                 continue  # truncated or old-format row
             key = (r["task"], r["config"], int(r["seed"]))
             seen.setdefault(key, {})[int(r["checkpoint"])] = r  # dedup, keep last
-    keep = {k: v for k, v in seen.items() if len(v) >= expected}
+    keep = {k: v for k, v in seen.items()
+            if len(v) >= expected and (restrict is None or k in restrict)}
     tmp = path + ".tmp"
     with open(tmp, "w", newline="") as fh:
         w = csv.DictWriter(fh, FIELDS, extrasaction="ignore")
@@ -217,6 +221,31 @@ def clean_output(path, expected):
         for v in keep.values():
             for cp in sorted(v):
                 w.writerow(v[cp])
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    return set(keep)
+
+
+TRACE_FIELDS = ["task", "config", "seed", "trace"]
+
+
+def clean_trace(path, n_trials, restrict):
+    """Keep complete, unique trace lines for runs in restrict; rewrite atomically."""
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        return set()
+    seen = {}
+    with open(path, newline="") as fh:
+        for r in csv.DictReader(fh):
+            if not r.get("trace") or len(r["trace"].split(";")) != n_trials:
+                continue
+            seen[(r["task"], r["config"], int(r["seed"]))] = r  # keep last
+    keep = {k: v for k, v in seen.items() if k in restrict}
+    tmp = path + ".tmp"
+    with open(tmp, "w", newline="") as fh:
+        w = csv.DictWriter(fh, TRACE_FIELDS)
+        w.writeheader()
+        w.writerows(keep.values())
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, path)
@@ -231,6 +260,10 @@ def main():
     ap.add_argument("--n-trials", type=int, default=200)
     ap.add_argument("--workers", type=int, default=12)
     ap.add_argument("--out", default="benchmarks/results/raw.csv")
+    ap.add_argument("--trace", default=None,
+                    help="optional CSV of per-trial oracle regret traces")
+    ap.add_argument("--force", action="store_true",
+                    help="allow --trace when the CSV has runs but the trace file is missing")
     ap.add_argument("--pilot", action="store_true")
     a = ap.parse_args()
     if a.pilot:
@@ -243,7 +276,21 @@ def main():
         _module(s)  # warm the optunahub cache once in the parent
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     expected = len([c for c in CHECKPOINTS if c <= a.n_trials])
+    if a.trace and not a.force:
+        no_trace = not os.path.exists(a.trace) or os.path.getsize(a.trace) == 0
+        has_rows = os.path.exists(a.out) and os.path.getsize(a.out) > 0
+        if no_trace and has_rows:
+            sys.exit(
+                f"ABORT: {a.out} has runs but trace file {a.trace} is missing; "
+                "those runs would be redone. Pass --force to allow this."
+            )
     done = clean_output(a.out, expected)
+    if a.trace:
+        os.makedirs(os.path.dirname(a.trace) or ".", exist_ok=True)
+        trace_done = clean_trace(a.trace, a.n_trials, done)
+        if trace_done != done:
+            done = trace_done  # a run is complete only if both files have it
+            clean_output(a.out, expected, restrict=done)
     jobs = [
         (t, c[0], s)
         for s in range(a.seeds) for t in tasks for c in all_configs()
@@ -252,23 +299,34 @@ def main():
     print(f"{len(jobs)} runs to do, {len(done)} already done", flush=True)
     new = not os.path.exists(a.out) or os.path.getsize(a.out) == 0
     t0 = time.time()
+    tnew = bool(a.trace) and (not os.path.exists(a.trace) or os.path.getsize(a.trace) == 0)
+    tfh = open(a.trace, "a", newline="") if a.trace else None
     with open(a.out, "a", newline="") as fh, ProcessPoolExecutor(a.workers) as ex:
         w = csv.DictWriter(fh, FIELDS)
+        tw = csv.writer(tfh) if tfh else None
         if new:
             w.writeheader()
+        if tw and tnew:
+            tw.writerow(TRACE_FIELDS)
         futs = {ex.submit(run_one, t, c, s, a.n_trials): (t, c, s) for t, c, s in jobs}
         n = 0
         errors = 0
         for f in as_completed(futs):
             try:
-                w.writerows(f.result())
+                rows, trace = f.result()
+                w.writerows(rows)
                 fh.flush()
+                if tw:
+                    tw.writerow([*futs[f], trace])
+                    tfh.flush()
             except Exception as e:  # keep going, report
                 errors += 1
                 print(f"ERROR {futs[f]}: {e!r}", file=sys.stderr, flush=True)
             n += 1
             if n % 50 == 0:
                 print(f"{n}/{len(jobs)} {time.time() - t0:.0f}s", flush=True)
+    if tfh:
+        tfh.close()
     print(f"wall_seconds {time.time() - t0:.1f}", flush=True)
     if errors:
         print(f"{errors} runs failed; rerun to resume", file=sys.stderr)
