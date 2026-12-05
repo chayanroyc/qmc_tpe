@@ -193,7 +193,7 @@ result = suggest_n_init(
 | `search_space` | `dict[str, Distribution]` | required | The full parameter space. Pass the same dictionary that you pass to the sampler. |
 | `design` | `str` | `"sobol"` | The design used to measure coverage. Designs fill space at different rates, so the result depends on the design. |
 | `dominant_params` | `list[str]` or `None` | all params | The parameters that drive the objective. The function measures coverage over their combinations only. Listing all parameters can make the number of combinations grow quickly (`3^10 = 59049` cells). |
-| `bins_per_axis` | `int` | 3 | The number of bins for each continuous axis. `3` means low, middle, and high. Higher values need more trials. Categorical parameters and small integers use their natural number of levels. |
+| `bins_per_axis` | `int` | 3 | The number of bins for each continuous axis. `3` means low, middle, and high (see References). Higher values need more trials. Categorical parameters and small integers use their natural number of levels. |
 | `coverage` | `float` | 0.8 | The fraction of joint cells to occupy. `1.0` targets every low/middle/high combination. `0.8` targets 80% of combinations. Lower values need fewer trials. |
 | `gamma` | `float` | 0.1 | The assumed fraction of trials TPE treats as "good". Those trials fit the good-sample density `l(x)`, a kernel density estimate (KDE). It sets the density-estimate floor. |
 | `min_good_trials` | `int` | 10 | The number of "good" trials the `l(x)` KDE should use. With `gamma=0.1`, this gives a 100-trial floor. It is a sizing assumption, not a hard requirement. |
@@ -231,7 +231,7 @@ The middle section reports four estimates:
 | `n_design` | The number of points from this design that meet the coverage target. The function generates the design and counts occupied cells. It does not use a formula. |
 | `n_random_closed_form` | The expected count for independent random draws, from the coupon-collector formula. It is a reference value, not a measured result. |
 | `n_kde_floor` | The density-estimate floor, `ceil(min_good_trials / gamma)`. With 10 good trials and `gamma=0.1`, it is 100. |
-| `n_doe_10d` | The classical 10-points-per-dimension rule from Loeppky, Sacks & Welch (2009). It is a sanity check and does not enter the final answer. |
+| `n_doe_10d` | The 10-runs-per-input rule of thumb (Chapman et al. 1994; Jones, Schonlau & Welch 1998), supported by Loeppky, Sacks & Welch (2009). It is a sanity check and does not enter the final answer. |
 
 The top line is the recommendation:
 
@@ -312,6 +312,11 @@ python -m pytest -q
 Add or update tests when you change sampler behavior, parameter mapping,
 startup designs, or sizing logic. GitHub Actions runs the suite on Python 3.9
 to 3.12.
+
+## References
+
+- Loeppky, J. L., Sacks, J., and Welch, W. J. (2009). Choosing the sample size of a computer experiment: a practical guide. *Technometrics*, 51(4), 366-376. https://doi.org/10.1198/TECH.2009.08040
+- jerrytang88. "TPE - How Many Startup Trials Are Enough?" Kaggle notebook. https://www.kaggle.com/code/jerrytang88/tpe-how-many-startup-trials-are-enough
 
 ## Citation
 

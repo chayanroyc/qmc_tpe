@@ -42,7 +42,8 @@ def test_closed_form_matches_simulation(k, m):
 
 
 def test_notebook_numbers():
-    # k = 27, full coverage ~105; 80% coverage ~43.
+    # k = 27, full coverage ~105; 80% coverage ~43
+    # (Kaggle notebook linked in heuristics.suggest_n_init).
     assert coupon_collector_partial(27, 27) == pytest.approx(105.07, abs=0.1)
     assert coupon_collector_partial(27, 22) == pytest.approx(43.4, abs=1.0)
 

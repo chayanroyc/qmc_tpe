@@ -101,9 +101,10 @@ def suggest_n_init(
         measured on these only. Defaults to all of them, which grows
         quickly with dimension.
     bins_per_axis
-        Strata per continuous axis. 3 gives low/mid/high.
-        Categoricals use their cardinality; small ints use their
-        level count.
+        Strata per continuous axis. 3 (low/mid/high) follows the Kaggle notebook
+        "TPE - How Many Startup Trials Are Enough?"
+        (https://www.kaggle.com/code/jerrytang88/tpe-how-many-startup-trials-are-enough).
+        Categoricals use their cardinality; small ints use their level count.
     coverage
         Target fraction of joint cells to occupy. 1.0 means full coverage.
     gamma
@@ -174,7 +175,7 @@ def suggest_n_init(
         n_design = lo
 
     n_random = coupon_collector_partial(k, m)
-    n_doe = 10 * d_eff  # Loeppky, Sacks & Welch (2009)
+    n_doe = 10 * d_eff  # 10d rule of thumb; see Loeppky, Sacks & Welch (2009)
     n_kde = math.ceil(min_good_trials / gamma)
 
     n_init = max(n_design, n_kde)
