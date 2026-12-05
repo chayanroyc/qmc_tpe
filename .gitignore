@@ -7,3 +7,4 @@ __pycache__/
 .ipynb_checkpoints/
 
 benchmarks/results/*.csv
+handoff.txt
