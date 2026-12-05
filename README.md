@@ -200,12 +200,17 @@ result = suggest_n_init(
 | `n_seeds` | `int` | 5 | The number of random seeds to average when measuring design coverage. Deterministic designs use `1`. |
 | `base_seed` | `int` | 0 | The first seed used to measure design coverage. The function uses consecutive seeds from this value. |
 | `n_max` | `int` | 4096 | The upper bound for the binary search. The function raises a warning if it cannot reach coverage within this bound. |
+| `n_trials` | `int` or `None` | `None` | The total number of trials you plan to run. When set, `n_init` is capped at `max(1, floor(max_startup_fraction * n_trials))` (Sobol rounds the cap down to a power of two), and the function warns. |
+| `max_startup_fraction` | `float` | 0.5 | The largest share of `n_trials` used for startup. This is a project default, not a value from a paper. It keeps at least half the budget for TPE. |
 
 ### Interpreting the output
 
 ```python
 {
     "n_init": 128,
+    "n_init_uncapped": 128,
+    "budget_cap": None,
+    "capped": False,
     "n_design": 70,
     "n_random_closed_form": 62.9,
     "n_doe_10d": 30,
@@ -224,7 +229,7 @@ three bins. `booster` uses its two categories. These levels produce
 `3 * 3 * 2 = 18` joint cells. With `coverage=1.0`, the function targets all
 18 cells.
 
-The middle section reports four estimates:
+The middle section reports these estimates:
 
 | field | meaning |
 |---|---|
@@ -237,8 +242,18 @@ The top line is the recommendation:
 
     n_init = max(n_design, n_kde_floor)
 
+Then three fields report the budget cap:
+
+| field | meaning |
+|---|---|
+| `n_init_uncapped` | `n_init` before the budget cap. It equals `n_init` when `n_trials` is not given. |
+| `budget_cap` | The cap from `n_trials` and `max_startup_fraction`, or `None` without `n_trials`. |
+| `capped` | `True` if the cap lowered `n_init`. |
+
 For Sobol, the function rounds this value up to the next power of two. This
-preserves its balance properties. In this example, `n_design` is 70 and
+preserves its balance properties. Then, if `n_trials` is set, it caps the value
+at `max(1, floor(max_startup_fraction * n_trials))` (Sobol rounds the cap down
+to a power of two). In this example, `n_design` is 70 and
 `n_kde_floor` is 100. Their maximum is 100, which rounds up to `n_init=128`.
 If a power-of-two jump is too large:
 
@@ -270,6 +285,8 @@ different criterion, so the two are not comparable.
   impractical past `d ~ 5`, and the function warns above `10^5` joint cells.
 - The density-estimate floor often dominates. With `gamma = 0.1` and 10 good
   trials, the floor is 100 trials.
+- Without `n_trials`, the function does not know your budget. Pass it so
+  startup never uses more than `max_startup_fraction` of the trials.
 
 ## Operational caveats
 

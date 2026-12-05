@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pytest
 from optuna.distributions import (
@@ -118,3 +120,65 @@ def test_bad_inputs():
         suggest_n_init(SPACE, dominant_params=["zzz"])
     with pytest.raises(ValueError):
         suggest_n_init(SPACE, coverage=1.5)
+
+
+def test_budget_cap_non_sobol():
+    base = suggest_n_init(SPACE, design="lhs", coverage=1.0, **KW)
+    assert base["n_init"] > 25
+    with pytest.warns(UserWarning, match="budget"):
+        r = suggest_n_init(SPACE, design="lhs", coverage=1.0, n_trials=50, **KW)
+    assert r["n_init"] == 25
+    assert r["capped"] is True
+    assert r["budget_cap"] == 25
+    assert r["n_init_uncapped"] == base["n_init"]
+
+
+def test_budget_cap_sobol_power_of_two():
+    with pytest.warns(UserWarning, match="budget"):
+        r = suggest_n_init(SPACE, design="sobol", coverage=1.0, n_trials=50, **KW)
+    assert r["n_init"] == 16
+    assert r["capped"] is True
+    assert r["budget_cap"] == 25
+
+
+def test_large_budget_no_cap():
+    base = suggest_n_init(SPACE, design="lhs", coverage=1.0, **KW)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        r = suggest_n_init(SPACE, design="lhs", coverage=1.0, n_trials=10_000, **KW)
+    assert r["n_init"] == base["n_init"]
+    assert r["capped"] is False
+    assert not any("budget" in str(x.message) for x in w)
+
+
+def test_no_budget_means_no_cap():
+    r = suggest_n_init(SPACE, design="lhs", coverage=1.0, **KW)
+    assert r["budget_cap"] is None
+    assert r["capped"] is False
+    assert r["n_init_uncapped"] == r["n_init"]
+
+
+def test_bad_budget_inputs():
+    with pytest.raises(ValueError):
+        suggest_n_init(SPACE, n_trials=0)
+    with pytest.raises(ValueError):
+        suggest_n_init(SPACE, max_startup_fraction=0)
+    with pytest.raises(ValueError):
+        suggest_n_init(SPACE, max_startup_fraction=1.5)
+
+
+def test_bad_n_trials_type():
+    with pytest.raises(ValueError):
+        suggest_n_init(SPACE, n_trials=True)
+    with pytest.raises(ValueError):
+        suggest_n_init(SPACE, n_trials=50.0)
+
+
+def test_cap_float_flooring():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = suggest_n_init(
+            SPACE, design="lhs", coverage=1.0, n_trials=100,
+            max_startup_fraction=0.29, **KW
+        )
+    assert r["budget_cap"] == 29

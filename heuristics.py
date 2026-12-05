@@ -10,6 +10,7 @@ reference and as the random baseline.
 from __future__ import annotations
 
 import math
+import numbers
 import warnings
 
 import numpy as np
@@ -87,6 +88,8 @@ def suggest_n_init(
     n_seeds: int = 5,
     n_max: int = 4096,
     base_seed: int = 0,
+    n_trials: int | None = None,
+    max_startup_fraction: float = 0.5,
 ) -> dict:
     """Size the startup phase for a given design.
 
@@ -117,10 +120,22 @@ def suggest_n_init(
         Design realisations averaged per candidate n (1 for deterministic designs).
     n_max
         Upper bound of the search.
+    n_trials
+        Total number of trials you plan to run. When set, ``n_init`` is capped
+        at ``floor(max_startup_fraction * n_trials)`` (at least 1). For Sobol
+        designs the capped value is rounded down to a power of two. A warning
+        is raised when the cap applies; it says so when the coverage target or
+        the good-trial floor is no longer met. ``None`` means no cap.
+    max_startup_fraction
+        Largest share of ``n_trials`` used for startup, in (0, 1]. The default
+        0.5 is a project default, not a value from a paper. It keeps at least
+        half the budget for TPE.
 
     Returns
     -------
-    dict with n_init and the components behind it.
+    dict with n_init and the components behind it. ``n_init_uncapped`` is the
+    value before the budget cap, ``budget_cap`` is the cap (``None`` without
+    ``n_trials``) and ``capped`` says whether the cap lowered ``n_init``.
     """
     names = list(search_space)
     dominant = list(dominant_params) if dominant_params else names
@@ -129,6 +144,14 @@ def suggest_n_init(
         raise ValueError(f"dominant_params not in search_space: {sorted(missing)}")
     if not 0.0 < coverage <= 1.0:
         raise ValueError("coverage must be in (0, 1].")
+    if n_trials is not None and (
+        isinstance(n_trials, bool)
+        or not isinstance(n_trials, numbers.Integral)
+        or n_trials < 1
+    ):
+        raise ValueError("n_trials must be a positive integer.")
+    if not 0.0 < max_startup_fraction <= 1.0:
+        raise ValueError("max_startup_fraction must be in (0, 1].")
 
     cols = [names.index(p) for p in dominant]
     bins = [effective_bins(search_space[p], bins_per_axis) for p in dominant]
@@ -182,8 +205,31 @@ def suggest_n_init(
     if dsg_name.startswith("sobol"):
         n_init = 1 << (n_init - 1).bit_length()  # next power of 2
 
+    n_init_uncapped = n_init
+    cap = None
+    capped = False
+    if n_trials is not None:
+        cap = max(1, math.floor(max_startup_fraction * n_trials + 1e-9))
+        if n_init > cap:
+            capped = True
+            if dsg_name.startswith("sobol"):
+                n_init = 1 << (cap.bit_length() - 1)  # largest power of 2 <= cap
+            else:
+                n_init = cap
+            msg = (
+                f"Startup budget: n_init={n_init_uncapped} exceeds "
+                f"max_startup_fraction={max_startup_fraction:g} of "
+                f"n_trials={n_trials}; using n_init={n_init}."
+            )
+            if n_init < max(n_design, n_kde):
+                msg += " The coverage target or the good-trial floor is not met."
+            warnings.warn(msg, stacklevel=2)
+
     return {
         "n_init": int(n_init),
+        "n_init_uncapped": int(n_init_uncapped),
+        "budget_cap": None if cap is None else int(cap),
+        "capped": capped,
         "n_design": int(n_design),
         "n_random_closed_form": round(n_random, 1),
         "n_doe_10d": int(n_doe),
