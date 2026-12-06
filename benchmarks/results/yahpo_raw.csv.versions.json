@@ -1,0 +1,11 @@
+[
+ {
+  "time": "2026-12-05T18:51:49",
+  "python": "3.11.13",
+  "optuna": "5.1.0",
+  "numpy": "1.26.4",
+  "scipy": "1.17.1",
+  "yahpo_gym": "1.0.2",
+  "qmc_tpe_commit": "8dfb53afd9692d5a2d384644a40ccbdad4f28d8f"
+ }
+]

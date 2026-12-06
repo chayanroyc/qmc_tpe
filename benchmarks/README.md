@@ -73,7 +73,63 @@ Output: `results/speed.md` and `results/speed.png`.
 .venv-bench/bin/python benchmarks/speed.py benchmarks/results/traces.csv
 ```
 
+## Small-budget test
+
+Pre-specified primary question: at a budget of 20 trials, does an evenly
+spread startup (Sobol or LHS) of size k beat a random startup of the same size
+k (k = 4, 8, 16)? The primary effect is the log ratio of median oracle regret,
+per suite, with no pooling across suites.
+
+```
+PYTHONPATH=... .venv-bench/bin/python benchmarks/run.py --n-trials 50 --seeds 100 \
+  --checkpoints 5 10 15 20 30 50 \
+  --configs default sobol-4 sobol-8 sobol-16 lhs-4 lhs-8 lhs-16 random-4 random-8 random-16 \
+  --out benchmarks/results/small_raw.csv --trace benchmarks/results/small_traces.csv
+.venv-bench/bin/python benchmarks/small_budget.py
+```
+
+`small_budget.py` writes `results/small_summary.md` and
+`results/small_effects.png`. Sobol and random starts are nested (sobol-8 is
+the first 8 points of sobol-16 for the same seed); LHS starts are not.
+
 ## Pilot
 
 `--pilot` runs 3 tasks x 13 configs x 3 seeds. It checks the harness and gives
 timings. It is not a result: 3 seeds and 3 tasks cannot support any conclusion.
+
+## Harder tasks (YAHPO LCBench)
+
+34 LCBench tasks from YAHPO Gym (surrogate neural-net training curves, 7
+tunable parameters, evaluated at the last epoch, target val_accuracy, higher is
+better). The surrogate is deterministic. It needs Python 3.11, so it uses its
+own venv; the old suites keep using the 3.12 venv.
+
+Environment (already built here): venv
+`/Users/chayanroychoudhury/.cache/qmc_tpe/venv-yahpo`, data
+`/Users/chayanroychoudhury/.cache/qmc_tpe/yahpo_data` (override with the
+`YAHPO_DATA` environment variable). To rebuild: `uv venv --python 3.11 PATH`,
+then install the pinned versions listed in
+`/Users/chayanroychoudhury/.cache/qmc_tpe/venv-yahpo-freeze.txt`, and download
+the YAHPO data v1.0.2.
+
+```
+export PYTHONPATH=/Users/chayanroychoudhury/Documents
+PY=/Users/chayanroychoudhury/.cache/qmc_tpe/venv-yahpo/bin/python
+```
+
+1. Reference optimum (once). Best of 100,000 random configs and 5 TPE runs of
+   300 trials, per task. Writes `results/yahpo_reference.json` with package
+   versions. `run.py` aborts if a task is missing from it.
+   `$PY benchmarks/yahpo_reference.py`
+2. Pilot (small check, not a result):
+   `$PY benchmarks/run.py --suites yahpo_lcbench --tasks yahpo_lcbench/3945 --seeds 3 --n-trials 20 --checkpoints 4 8 16 20 --configs default sobol-4 random-4 --out benchmarks/results/yahpo_pilot.csv`
+3. Full run, then analysis:
+   `$PY benchmarks/run.py --suites yahpo_lcbench --n-trials 50 --seeds 100 --checkpoints 4 8 16 20 30 50 --configs default sobol-4 sobol-8 sobol-16 lhs-4 lhs-8 lhs-16 random-4 random-8 random-16 --out benchmarks/results/yahpo_raw.csv --trace benchmarks/results/yahpo_traces.csv`
+   `$PY benchmarks/small_budget.py benchmarks/results/yahpo_raw.csv benchmarks/results/yahpo_traces.csv`
+
+Regret on yahpo tasks is stored raw and can be negative if a run beats the
+reference. `small_budget.py` then applies a fixed rule once, before any
+statistics: per task, final optimum = max(stored reference, best value seen in
+any run), and all regrets and traces are recomputed against it. It prints how
+much each reference was raised. Each `run.py` call also appends package
+versions and the repo commit to `<out>.versions.json`.
