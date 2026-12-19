@@ -147,7 +147,9 @@ cannot load them (upstream issue automl/jahs_bench_201#6, not fixed).
 `jahs_suite.py` patches the unpickler to load only the trees, base score and
 objective, as the xgboost maintainers advise (dmlc/xgboost#8615). Checked:
 the trees equal the pickle's, and 200 configs per task give the same
-`valid-acc` as JAHS's own query path.
+`valid-acc` as JAHS's own query path (rerun:
+`/Users/chayanroychoudhury/.cache/qmc_tpe/jahs_tools/verify_suite.py all`,
+outside the repo).
 
 Environment (already built here): mamba env
 `/Users/chayanroychoudhury/.cache/qmc_tpe/conda-jahs` (Python 3.10,
@@ -163,8 +165,8 @@ newer `libcxx`. Data: the surrogates from
 (1.5 GB), unpacked in `/Users/chayanroychoudhury/.cache/qmc_tpe/jahs_data`
 (override with `JAHS_DATA`).
 
-Memory per worker (peak while loading the one model): cifar10 2.1 GB,
-fashion_mnist 7 GB, colorectal_histology 14 GB. Run one task per `run.py` call
+Memory per worker (peak while loading the one model, measured): cifar10 2.1 GB,
+fashion_mnist 7 GB, colorectal_histology 14 to 21 GB. Run one task per `run.py` call
 so each worker loads one model, with `--workers` sized to fit.
 
 ```
