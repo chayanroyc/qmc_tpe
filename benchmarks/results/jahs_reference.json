@@ -1,0 +1,92 @@
+{
+ "_versions": {
+  "python": "3.10.22",
+  "optuna": "5.1.0",
+  "numpy": "1.21.6",
+  "scipy": "1.10.1",
+  "yahpo_gym": null,
+  "onnxruntime": null,
+  "jahs_bench_201": "0.1.0",
+  "xgboost": "1.5.1"
+ },
+ "_budget": {
+  "n_random": 100000,
+  "n_tpe_runs": 5,
+  "n_tpe_trials": 300
+ },
+ "cifar10": {
+  "optimum": 91.99816131591797,
+  "source": "random100000+tpe5x300",
+  "n_random": 100000,
+  "n_tpe_runs": 5,
+  "n_tpe_trials": 300,
+  "random_best": 91.49834442138672,
+  "tpe_best": 91.99816131591797,
+  "argmax_params": {
+   "Activation": "ReLU",
+   "LearningRate": 0.514849576425022,
+   "N": 3,
+   "Op1": 2,
+   "Op2": 2,
+   "Op3": 0,
+   "Op4": 2,
+   "Op5": 2,
+   "Op6": 2,
+   "Resolution": 1.0,
+   "TrivialAugment": true,
+   "W": 16,
+   "WeightDecay": 0.00016864296764217438
+  },
+  "at_bound": []
+ },
+ "colorectal_histology": {
+  "optimum": 95.94176483154297,
+  "source": "random100000+tpe5x300",
+  "n_random": 100000,
+  "n_tpe_runs": 5,
+  "n_tpe_trials": 300,
+  "random_best": 95.66091918945312,
+  "tpe_best": 95.94176483154297,
+  "argmax_params": {
+   "Activation": "Hardswish",
+   "LearningRate": 0.05703765827778134,
+   "N": 1,
+   "Op1": 0,
+   "Op2": 3,
+   "Op3": 0,
+   "Op4": 2,
+   "Op5": 3,
+   "Op6": 3,
+   "Resolution": 1.0,
+   "TrivialAugment": false,
+   "W": 16,
+   "WeightDecay": 3.9363194551612765e-05
+  },
+  "at_bound": []
+ },
+ "fashion_mnist": {
+  "optimum": 95.4146728515625,
+  "source": "random100000+tpe5x300",
+  "n_random": 100000,
+  "n_tpe_runs": 5,
+  "n_tpe_trials": 300,
+  "random_best": 95.33356475830078,
+  "tpe_best": 95.4146728515625,
+  "argmax_params": {
+   "Activation": "Mish",
+   "LearningRate": 0.07546599340553334,
+   "N": 3,
+   "Op1": 2,
+   "Op2": 0,
+   "Op3": 2,
+   "Op4": 0,
+   "Op5": 2,
+   "Op6": 2,
+   "Resolution": 1.0,
+   "TrivialAugment": true,
+   "W": 16,
+   "WeightDecay": 0.0019865706138063426
+  },
+  "at_bound": []
+ }
+}

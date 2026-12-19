@@ -15,9 +15,14 @@ import time
 import warnings
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
-SUITES = ("hpolib", "hpobench", "bbob_mixint", "yahpo_lcbench")
+SUITES = ("hpolib", "hpobench", "bbob_mixint", "yahpo_lcbench", "jahs")
 DEFAULT_SUITES = ("hpolib", "hpobench", "bbob_mixint")
-YAHPO_REF_DEFAULT = "benchmarks/results/yahpo_reference.json"
+# Surrogate suites: deterministic, no table, regret measured from a stored
+# reference optimum. suite -> (environment variable, default reference file).
+REFERENCES = {
+    "yahpo_lcbench": ("YAHPO_REFERENCE", "benchmarks/results/yahpo_reference.json"),
+    "jahs": ("JAHS_REFERENCE", "benchmarks/results/jahs_reference.json"),
+}
 PACKAGES = {
     "hpolib": "benchmarks/hpolib",
     "hpobench": "benchmarks/hpobench_nn",
@@ -61,23 +66,28 @@ def all_tasks(suites):
         import yahpo_suite
 
         tasks += [f"yahpo_lcbench/{i}" for i in yahpo_suite.list_instances("lcbench")]
+    if "jahs" in suites:
+        import jahs_suite
+
+        tasks += [f"jahs/{t}" for t in jahs_suite.TASKS]
     return tasks
 
 
-def is_yahpo(suite):
-    return suite.startswith("yahpo_")
+def uses_reference(suite):
+    return suite in REFERENCES
 
 
 @functools.lru_cache(maxsize=None)
-def _yahpo_ref(path):
+def _reference(path):
     with open(path) as fh:
         return json.load(fh)
 
 
-def yahpo_optimum(task):
-    path = os.environ.get("YAHPO_REFERENCE", YAHPO_REF_DEFAULT)
-    ref = _yahpo_ref(os.path.abspath(path))
-    key = task.split("/")[1]
+def reference_optimum(task):
+    suite, key = task.split("/")
+    var, default = REFERENCES[suite]
+    path = os.environ.get(var, default)
+    ref = _reference(os.path.abspath(path))
     if key not in ref:
         raise KeyError(f"{task} missing from {path}; run benchmarks/yahpo_reference.py")
     return float(ref[key]["optimum"])
@@ -103,6 +113,10 @@ def make_problem(task, seed):
         import yahpo_suite
 
         return yahpo_suite.YahpoProblem("lcbench", rest)
+    if suite == "jahs":
+        import jahs_suite
+
+        return jahs_suite.JahsProblem(rest)
     mod = _module(suite)
     if suite in ("hpolib", "hpobench"):
         return mod.Problem(dataset_id=int(rest), seed=NOISE_OFFSET + seed)
@@ -134,7 +148,7 @@ def table_optimum(task):
 
 def true_value(task, problem, params):
     suite = task.split("/")[0]
-    if suite == "bbob_mixint" or is_yahpo(suite):
+    if suite == "bbob_mixint" or uses_reference(suite):
         return None
     import numpy as np
 
@@ -191,8 +205,8 @@ def run_one(task, config, seed, n_trials, checkpoints=CHECKPOINTS):
 
         if suite == "bbob_mixint":
             optimum, source = bbob_optimum(problem), "coco_best_value"
-        elif is_yahpo(suite):
-            optimum, source = yahpo_optimum(task), "yahpo_reference"
+        elif uses_reference(suite):
+            optimum, source = reference_optimum(task), REFERENCES[suite][0].lower()
         else:
             optimum, source = table_optimum(task), "table_seed_mean_best"
 
@@ -209,7 +223,7 @@ def run_one(task, config, seed, n_trials, checkpoints=CHECKPOINTS):
             if oracle is None or (tt > oracle if maximize else tt < oracle):
                 oracle = tt
             traw = (optimum - oracle) if maximize else (oracle - optimum)
-            trace.append(traw if is_yahpo(suite) else max(traw, 0.0))
+            trace.append(traw if uses_reference(suite) else max(traw, 0.0))
             k = t.number + 1
             if k in checkpoints and k <= n_trials:
                 tv = true_value(task, problem, best.params)
@@ -223,16 +237,16 @@ def run_one(task, config, seed, n_trials, checkpoints=CHECKPOINTS):
         print('WARN', task, config, wmsgs, file=sys.stderr)
     rows = []
     for k, ov, tv, raw, params, orc, oraw in rows_data:
-        if not is_yahpo(suite) and min(raw, oraw) < -1e-9:
+        if not uses_reference(suite) and min(raw, oraw) < -1e-9:
             print(f"NEG_REGRET {task} {config} {seed} {k} {raw}", file=sys.stderr)
         rows.append({
             "suite": suite, "task": task, "config": config, "design": design,
             "n_init": n_init, "seed": seed, "checkpoint": k,
             "observed_best": ov, "true_best": tv, "optimum": optimum,
             "optimum_source": source,
-            "regret": raw if is_yahpo(suite) else max(raw, 0.0),
+            "regret": raw if uses_reference(suite) else max(raw, 0.0),
             "oracle_best_true": orc,
-            "oracle_regret": oraw if is_yahpo(suite) else max(oraw, 0.0),
+            "oracle_regret": oraw if uses_reference(suite) else max(oraw, 0.0),
             "incumbent_params": json.dumps(params, sort_keys=True),
             "run_seconds": round(secs, 3), "n_warnings": len(caught),
         })
@@ -318,7 +332,7 @@ def write_versions(out):
     import subprocess
 
     info = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "python": platform.python_version()}
-    for pkg in ("optuna", "numpy", "scipy", "yahpo-gym"):
+    for pkg in ("optuna", "numpy", "scipy", "yahpo-gym", "jahs-bench-201", "xgboost"):
         try:
             info[pkg.replace("-", "_")] = md.version(pkg)
         except md.PackageNotFoundError:
@@ -358,8 +372,10 @@ def main():
                     help="optional CSV of per-trial oracle regret traces")
     ap.add_argument("--force", action="store_true",
                     help="allow --trace when the CSV has runs but the trace file is missing")
-    ap.add_argument("--yahpo-reference", default=YAHPO_REF_DEFAULT,
+    ap.add_argument("--yahpo-reference", default=REFERENCES["yahpo_lcbench"][1],
                     help="reference optimum JSON for yahpo suites")
+    ap.add_argument("--jahs-reference", default=REFERENCES["jahs"][1],
+                    help="reference optimum JSON for the jahs suite")
     ap.add_argument("--pilot", action="store_true")
     a = ap.parse_args()
     if a.pilot:
@@ -369,22 +385,24 @@ def main():
     tasks = a.tasks or all_tasks(a.suites)
 
     for s in {t.split("/")[0] for t in tasks}:
-        if not is_yahpo(s):
+        if not uses_reference(s):
             _module(s)  # warm the optunahub cache once in the parent
-    if any(is_yahpo(t.split("/")[0]) for t in tasks):
-        os.environ["YAHPO_REFERENCE"] = os.path.abspath(a.yahpo_reference)
-        if not os.path.exists(a.yahpo_reference):
-            sys.exit(f"ABORT: reference file {a.yahpo_reference} not found; "
+    ref_files = {"yahpo_lcbench": a.yahpo_reference, "jahs": a.jahs_reference}
+    for suite in sorted({t.split("/")[0] for t in tasks} & set(REFERENCES)):
+        path = ref_files[suite]
+        os.environ[REFERENCES[suite][0]] = os.path.abspath(path)
+        if not os.path.exists(path):
+            sys.exit(f"ABORT: reference file {path} not found; "
                      "run benchmarks/yahpo_reference.py")
         missing = []
         for t in tasks:
-            if is_yahpo(t.split("/")[0]):
+            if t.split("/")[0] == suite:
                 try:
-                    yahpo_optimum(t)
+                    reference_optimum(t)
                 except KeyError:
                     missing.append(t)
         if missing:
-            sys.exit(f"ABORT: no reference optimum in {a.yahpo_reference} for {missing}")
+            sys.exit(f"ABORT: no reference optimum in {path} for {missing}")
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     known = {c[0] for c in all_configs()}
     names = a.configs or list(DEFAULT_CONFIGS)

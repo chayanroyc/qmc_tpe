@@ -1,0 +1,35 @@
+[
+ {
+  "time": "2026-12-19T13:53:32",
+  "python": "3.10.22",
+  "optuna": "5.1.0",
+  "numpy": "1.21.6",
+  "scipy": "1.10.1",
+  "yahpo_gym": null,
+  "jahs_bench_201": "0.1.0",
+  "xgboost": "1.5.1",
+  "qmc_tpe_commit": "d64900a842878f3abe77a56431a859e856bc5e4f"
+ },
+ {
+  "time": "2026-12-19T13:53:55",
+  "python": "3.10.22",
+  "optuna": "5.1.0",
+  "numpy": "1.21.6",
+  "scipy": "1.10.1",
+  "yahpo_gym": null,
+  "jahs_bench_201": "0.1.0",
+  "xgboost": "1.5.1",
+  "qmc_tpe_commit": "d64900a842878f3abe77a56431a859e856bc5e4f"
+ },
+ {
+  "time": "2026-12-19T13:54:41",
+  "python": "3.10.22",
+  "optuna": "5.1.0",
+  "numpy": "1.21.6",
+  "scipy": "1.10.1",
+  "yahpo_gym": null,
+  "jahs_bench_201": "0.1.0",
+  "xgboost": "1.5.1",
+  "qmc_tpe_commit": "d64900a842878f3abe77a56431a859e856bc5e4f"
+ }
+]

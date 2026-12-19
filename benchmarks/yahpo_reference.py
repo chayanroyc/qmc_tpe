@@ -1,7 +1,8 @@
-"""Reference optimum for YAHPO LCBench tasks.
+"""Reference optimum for surrogate tasks: YAHPO LCBench or JAHS-Bench-201.
 
 Best of (a) uniform random configs at max fidelity and (b) 5 TPE runs.
-Run with the yahpo env (Python 3.11), see README.
+Run with the yahpo env (Python 3.11) for lcbench, or the conda-jahs env
+(Python 3.10) with --suite jahs; see README.
 """
 
 from __future__ import annotations
@@ -49,12 +50,28 @@ def to_unit(d, v):
     return (v - lo) / (hi - lo)
 
 
-def reference(task, n_random, n_tpe_runs, n_tpe_trials, batch=5000):
+def make_problem(suite, task):
+    if suite == "jahs":
+        import jahs_suite
+
+        return jahs_suite.JahsProblem(task)
+    return ys.YahpoProblem(suite, task)
+
+
+def list_tasks(suite):
+    if suite == "jahs":
+        import jahs_suite
+
+        return list(jahs_suite.TASKS)
+    return ys.list_instances(suite)
+
+
+def reference(task, n_random, n_tpe_runs, n_tpe_trials, batch=5000, suite="lcbench"):
     import optuna
     from optuna.distributions import CategoricalDistribution, IntDistribution
 
     optuna.logging.set_verbosity(optuna.logging.CRITICAL)
-    prob = ys.YahpoProblem("lcbench", task)
+    prob = make_problem(suite, task)
     space = prob.search_space
     sgn = 1.0 if prob.maximize else -1.0
     rng = np.random.default_rng(0)
@@ -113,7 +130,8 @@ def versions():
     import importlib.metadata as md
 
     out = {"python": sys.version.split()[0]}
-    for pkg in ("optuna", "numpy", "scipy", "yahpo_gym", "onnxruntime"):
+    for pkg in ("optuna", "numpy", "scipy", "yahpo_gym", "onnxruntime", "jahs_bench_201",
+                "xgboost"):
         try:
             out[pkg] = md.version(pkg.replace("_", "-"))
         except md.PackageNotFoundError:
@@ -126,15 +144,19 @@ def versions():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--tasks", nargs="+", help="OpenML task ids (default: all instances)")
+    ap.add_argument("--suite", default="lcbench", choices=["lcbench", "jahs"])
+    ap.add_argument("--tasks", nargs="+", help="task ids (default: all tasks of the suite)")
     ap.add_argument("--n-random", type=int, default=100_000)
     ap.add_argument("--n-tpe-runs", type=int, default=5)
     ap.add_argument("--n-tpe-trials", type=int, default=300)
     ap.add_argument("--skip-existing", action="store_true",
                     help="skip tasks already present in --out")
-    ap.add_argument("--out", default="benchmarks/results/yahpo_reference.json")
+    ap.add_argument("--out", default=None, help="default: results/yahpo_reference.json, "
+                    "or results/jahs_reference.json with --suite jahs")
     a = ap.parse_args()
-    tasks = a.tasks or ys.list_instances("lcbench")
+    a.out = a.out or ("benchmarks/results/jahs_reference.json" if a.suite == "jahs"
+                      else "benchmarks/results/yahpo_reference.json")
+    tasks = a.tasks or list_tasks(a.suite)
     res = {}
     if os.path.exists(a.out):
         with open(a.out) as fh:
@@ -147,7 +169,8 @@ def main():
         if a.skip_existing and str(t) in res:
             print(t, "skipped (exists)", flush=True)
             continue
-        res[str(t)] = reference(str(t), a.n_random, a.n_tpe_runs, a.n_tpe_trials)
+        res[str(t)] = reference(str(t), a.n_random, a.n_tpe_runs, a.n_tpe_trials,
+                                suite=a.suite)
         print(t, res[str(t)]["optimum"], res[str(t)]["at_bound"], flush=True)
         tmp = a.out + ".tmp"
         with open(tmp, "w") as fh:

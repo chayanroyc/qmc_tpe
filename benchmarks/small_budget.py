@@ -14,7 +14,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy import stats
 
-SUITE_ORDER = ["hpolib", "hpobench", "bbob_mixint", "yahpo_lcbench"]
+SUITE_ORDER = ["hpolib", "hpobench", "bbob_mixint", "yahpo_lcbench", "jahs"]
+REFERENCE_SUITES = ("yahpo_lcbench", "jahs")  # regret from a stored reference optimum
 START_KS = (4, 8, 16)
 KS = (4, 8, 16)
 DESIGNS = ("sobol", "lhs")
@@ -112,13 +113,13 @@ def main():
             rows[(r["task"], r["config"], int(r["seed"]), int(r["checkpoint"]))] = r
     reg = defaultdict(dict)  # (task, config, cp) -> {seed: oracle regret}
     suite_of = {}
-    # Pre-registered final-reference rule (yahpo suites, maximization): applied once,
+    # Pre-registered final-reference rule (reference suites, maximization): applied once,
     # before any statistics. final = max(stored reference, best oracle_best_true seen
     # over all rows of the task); regrets are then measured from final.
     stored_ref, best_seen = {}, {}
     for (t, c, s, cp), r in rows.items():
         suite_of[t] = r["suite"]
-        if r["suite"].startswith("yahpo_"):
+        if r["suite"] in REFERENCE_SUITES:
             stored_ref[t] = float(r["optimum"])
             best_seen[t] = max(best_seen.get(t, -np.inf), float(r["oracle_best_true"]))
     trace = {}
@@ -244,7 +245,7 @@ def main():
                 "'-' for suites with 5 or fewer tasks.", ""]
         out += [f"Note: {n}" for n in p_note(suites, tin)] + [""]
         if raised:
-            out += ["Final-reference rule (yahpo): per task, optimum = max(stored reference, best "
+            out += ["Final-reference rule (yahpo_lcbench, jahs): per task, optimum = max(stored reference, best "
                     "oracle_best_true over all rows); amount raised: "
                     + ", ".join(f"{t}: {v:.4g}" for t, v in sorted(raised.items())) + ".", ""]
 
@@ -260,6 +261,38 @@ def main():
                     rws.append([s, d, k, f"{np.mean(aucs):.3f}",
                                 f"{sum(a_ > 0.5 for a_ in aucs)}/{len(aucs)}"])
         out += [md_table(["suite", "design", "k", "mean AUC", "tasks AUC>0.5"], rws), ""]
+
+        small = [s for s in suites if len(tin[s]) <= 5]
+        if small:
+            out += ["## PER TASK (suites with 5 or fewer tasks)", "",
+                    "Too few tasks for a test across tasks, so each task is tested on its own seeds. "
+                    "AUC = P(row config regret < compared config regret) over all seed pairs, ties 0.5; "
+                    "above 0.5 = row config better. p: two-sided Mann-Whitney U over seeds. "
+                    "p_holm: Holm across all rows of the same table.", ""]
+
+            def per_task(pairs, cp):
+                keys, aucs, ps = [], [], []
+                for t, c, ref in pairs:
+                    x = list(reg[(t, c, cp)].values())
+                    y = list(reg[(t, ref, cp)].values())
+                    keys.append((t, c, ref))
+                    aucs.append(auc_less(x, y))
+                    ps.append(float(stats.mannwhitneyu(x, y, alternative="two-sided").pvalue))
+                adj = holm(np.array(ps))
+                return [[t, c, ref, f"{a_:.3f}", f"{p_:.3g}", f"{q:.3g}"]
+                        for (t, c, ref), a_, p_, q in zip(keys, aucs, ps, adj)]
+
+            hdr = ["task", "config", "compared with", "AUC", "p", "p_holm"]
+            pairs = [(t, f"{d}-{k}", f"random-{k}")
+                     for s in small for t in tin[s] for d in DESIGNS for k in KS]
+            out += ["### (a) evenly spread vs random start of the same size, at 20 trials", "",
+                    md_table(hdr, per_task(pairs, 20)), ""]
+            if "default" in configs:
+                for cp in [c for c in (20, 50) if c in cps]:
+                    pairs = [(t, c, "default") for s in small for t in tin[s]
+                             for c in configs if c != "default"]
+                    out += [f"### (b) each config vs default TPE, at {cp} trials", "",
+                            md_table(hdr, per_task(pairs, cp)), ""]
     else:
         out += ["Checkpoint 20 missing; primary skipped.", ""]
 
