@@ -188,3 +188,15 @@ PY=/Users/chayanroychoudhury/.cache/qmc_tpe/conda-jahs/bin/python
 With 3 tasks a test across tasks cannot reach p < 0.05, so the result is read
 per task: the "PER TASK" section of the summary tests each task on its 100
 seeds (Mann-Whitney U, Holm-adjusted). This reading was fixed before the run.
+
+## Longer runs (LCBench and JAHS, 200 trials)
+
+The same setups and seeds as the 50-trial runs, continued to 200 trials: the
+first 50 trials are identical. Use the full-run commands above with
+`--n-trials 200 --checkpoints 4 8 16 20 30 50 100 200` and new output files
+(`yahpo200_*`, `jahs200_*`). LCBench took 62 minutes with 9 workers, and JAHS
+27 minutes alongside it. Then run `small_budget.py` with `--summary`; the
+"LONGER RUNS" section holds the results and the rules, which were fixed before
+the results were seen.
+
+Results: `results/yahpo200_summary.md` and `results/jahs200_summary.md`.
