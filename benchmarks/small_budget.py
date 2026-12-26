@@ -22,7 +22,8 @@ DESIGNS = ("sobol", "lhs")
 FLOOR = 1e-12
 N_BOOT = 2000
 N_BOOT_SEEDS = 500
-RANK_CPS = (20, 30, 50)
+RANK_CPS = (20, 30, 50, 100, 200)
+LONG_CPS = (50, 100, 200)  # reported together once a run goes past 50 trials
 
 
 def md_table(header, rows):
@@ -187,6 +188,33 @@ def main():
     def med(t, c, cp):
         return float(np.median(list(reg[(t, c, cp)].values())))
 
+    def per_task(pairs, cp):
+        keys, aucs, ps = [], [], []
+        for t, c, ref in pairs:
+            x = list(reg[(t, c, cp)].values())
+            y = list(reg[(t, ref, cp)].values())
+            keys.append((t, c, ref))
+            aucs.append(auc_less(x, y))
+            ps.append(float(stats.mannwhitneyu(x, y, alternative="two-sided").pvalue))
+        adj = holm(np.array(ps))
+        return [[t, c, ref, f"{a_:.3f}", f"{p_:.3g}", f"{q:.3g}"]
+                for (t, c, ref), a_, p_, q in zip(keys, aucs, ps, adj)]
+
+    hdr = ["task", "config", "compared with", "AUC", "p", "p_holm"]
+
+    def across_tasks(suite, pairs, cp):
+        """One row per (config, reference) pair; Holm over the rows of this table."""
+        sms, aucs = [], []
+        for c, ref in pairs:
+            meds = [(med(t, ref, cp), med(t, c, cp)) for t in tin[suite]]
+            eff = [np.log(max(r_, FLOOR) / max(c_, FLOOR)) for r_, c_ in meds]
+            sms.append(summarize(eff, sum(min(m) <= FLOOR for m in meds), "long", cp, suite, c, ref))
+            aucs.append(np.mean([auc_less(list(reg[(t, c, cp)].values()),
+                                          list(reg[(t, ref, cp)].values())) for t in tin[suite]]))
+        adj = holm(np.array([sm[3] for sm in sms]))
+        return [[c, ref, fmt(sm), f"{a_:.3f}", f"{q:.3g}"]
+                for (c, ref), sm, a_, q in zip(pairs, sms, aucs, adj)]
+
     # AUC cache
     auc_cache = {}
     byrun = defaultdict(list)
@@ -270,19 +298,6 @@ def main():
                     "above 0.5 = row config better. p: two-sided Mann-Whitney U over seeds. "
                     "p_holm: Holm across all rows of the same table.", ""]
 
-            def per_task(pairs, cp):
-                keys, aucs, ps = [], [], []
-                for t, c, ref in pairs:
-                    x = list(reg[(t, c, cp)].values())
-                    y = list(reg[(t, ref, cp)].values())
-                    keys.append((t, c, ref))
-                    aucs.append(auc_less(x, y))
-                    ps.append(float(stats.mannwhitneyu(x, y, alternative="two-sided").pvalue))
-                adj = holm(np.array(ps))
-                return [[t, c, ref, f"{a_:.3f}", f"{p_:.3g}", f"{q:.3g}"]
-                        for (t, c, ref), a_, p_, q in zip(keys, aucs, ps, adj)]
-
-            hdr = ["task", "config", "compared with", "AUC", "p", "p_holm"]
             pairs = [(t, f"{d}-{k}", f"random-{k}")
                      for s in small for t in tin[s] for d in DESIGNS for k in KS]
             out += ["### (a) evenly spread vs random start of the same size, at 20 trials", "",
@@ -330,11 +345,37 @@ def main():
         out += ["Floored here means the median regret at trial B is at the floor for either arm.", ""]
         out += [f"Note: {n}" for n in p_note(suites, tin)] + [""]
 
+    if max(cps, default=0) > 50:
+        out += ["## LONGER RUNS (rules fixed before the results were seen)", "",
+                "Two questions, judged at 200 trials; earlier budgets show the trend. "
+                "(a) Does a start of 4, 8 or 16 differ from default TPE? "
+                "(b) Does an evenly spread start beat a random start of the same size? "
+                "Clear = p_holm < 0.05, with Holm over all rows of one table. "
+                "Suites with more than 5 tasks: effect = ln(median regret of the compared config / median regret of the row config), "
+                "Wilcoxon over tasks, and mean AUC over tasks. Suites with 5 or fewer tasks: each task on its own seeds, "
+                "Mann-Whitney U. Positive effect or AUC above 0.5 = row config better. "
+                "Rule for the default: change 10 to 4 only if lhs-4 is clearly better than default TPE on LCBench "
+                "and not clearly worse on any JAHS task, both at 200 trials.", ""]
+        same = [(f"{d}-{k}", f"random-{k}") for d in DESIGNS for k in KS]
+        questions = [("(b) evenly spread vs random start of the same size", same)]
+        if "default" in configs:
+            questions.insert(0, ("(a) each config vs default TPE",
+                                 [(c, "default") for c in configs if c != "default"]))
+        for title, pairs in questions:
+            for cp in [c for c in LONG_CPS if c in cps]:
+                for s in suites:
+                    out += [f"### {title}, {s}, at {cp} trials", ""]
+                    if len(tin[s]) > 5:
+                        out += [md_table(["config", "compared with", "effect", "mean AUC", "p_holm"],
+                                         across_tasks(s, pairs, cp)), ""]
+                    else:
+                        out += [md_table(hdr, per_task([(t, c, r) for t in tin[s] for c, r in pairs], cp)), ""]
+
     out += ["## EXPLORATORY (not pre-specified)", ""]
     others = [c for c in configs if c != "default"]
     if "default" in configs:
         out += ["### (a) vs default: ln(median default regret / median config regret), positive = config better", ""]
-        for cp in (20, 50):
+        for cp in (20, 50, 100, 200):
             if cp not in cps:
                 continue
             rws = []
@@ -357,7 +398,7 @@ def main():
 
     out += ["### (c) reliability: ln(p90 regret of random-k / p90 of design-k) at equal k", "",
             "Per task, p90 over seeds with a bootstrap CI over seeds. Cells: mean ln ratio over tasks; tasks whose CI is entirely above 0 (design more reliable) / entirely below 0.", ""]
-    for cp in [c for c in (20, 50) if c in cps]:
+    for cp in [c for c in (20, 50, 100, 200) if c in cps]:
         rws = []
         for s in suites:
             for d in DESIGNS:
