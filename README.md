@@ -13,6 +13,13 @@ It suits studies with expensive trials, a fixed search space, and mixed
 parameter types. Early trials then cover the space more evenly than
 independent random draws.
 
+- Use `qmc_tpe` to control how a study starts: choose the design, repeat it
+  exactly, or supply your own points.
+- Don't expect better final results than Optuna's default. In our
+  [benchmarks](benchmarks/README.md) (97 tasks), spreading the first guesses
+  evenly made no clear difference by 200 trials.
+- Keep the start small: about 10 trials or fewer.
+
 ## Installation
 
 Install from the main branch:
